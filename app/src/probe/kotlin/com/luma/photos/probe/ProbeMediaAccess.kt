@@ -18,6 +18,10 @@ import com.luma.photos.core.Revision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val PATH_COLUMN = 2
+private const val NAME_COLUMN = 3
+private const val OWNER_COLUMN = 4
+
 internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolicy {
     private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     private val bundledPath = bundledFixturePath(context.packageName)
@@ -70,9 +74,9 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
                     null,
                 ).use { cursor ->
                     cursor != null && cursor.moveToFirst() &&
-                        cursor.getString(2) == bundledPath &&
-                        cursor.getString(3) in expectedNames &&
-                        cursor.getString(4) == context.packageName &&
+                        cursor.getString(PATH_COLUMN) == bundledPath &&
+                        cursor.getString(NAME_COLUMN) in expectedNames &&
+                        cursor.getString(OWNER_COLUMN) == context.packageName &&
                         cursor.getLong(0) == ref.revision.bytes && cursor.getLong(1) == ref.revision.modifiedSeconds
                 }
             if (matches) Outcome.Ok(Unit) else Outcome.Error(Failure.STALE)
@@ -101,7 +105,8 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
             Bundle().apply {
                 putString(
                     ContentResolver.QUERY_ARG_SQL_SELECTION,
-                    "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME} = ?",
+                    "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND " +
+                        "${MediaStore.Images.Media.OWNER_PACKAGE_NAME} = ?",
                 )
                 putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path, context.packageName))
                 putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DISPLAY_NAME))
@@ -112,7 +117,7 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
             buildList {
                 val names = mutableSetOf<String>()
                 while (cursor?.moveToNext() == true) {
-                    val name = cursor.getString(3)
+                    val name = cursor.getString(NAME_COLUMN)
                     if (name !in expectedNames || !names.add(name)) return emptyList()
                     val id = MediaId(MediaStore.VOLUME_EXTERNAL_PRIMARY, cursor.getLong(0))
                     add(MediaRef(id, Revision("fixture", null, cursor.getLong(2), cursor.getLong(1))))
