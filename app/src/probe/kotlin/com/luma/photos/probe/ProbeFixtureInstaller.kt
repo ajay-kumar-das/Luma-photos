@@ -69,18 +69,22 @@ internal class ProbeFixtureInstaller(private val context: Context) {
         }
     }
 
-    private fun matches(uri: Uri, expected: ByteArray): Boolean {
+    private fun matches(
+        uri: Uri,
+        expected: ByteArray,
+    ): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
         val expectedHash = digest.digest(expected)
-        val actualHash = resolver.openInputStream(uri)?.use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var count = input.read(buffer)
-            while (count != -1) {
-                digest.update(buffer, 0, count)
-                count = input.read(buffer)
+        val actualHash =
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var count = input.read(buffer)
+                while (count != -1) {
+                    digest.update(buffer, 0, count)
+                    count = input.read(buffer)
+                }
+                digest.digest()
             }
-            digest.digest()
-        }
         return actualHash != null && MessageDigest.isEqual(expectedHash, actualHash)
     }
 
@@ -100,13 +104,19 @@ internal class ProbeFixtureInstaller(private val context: Context) {
         source: InputStream,
         job: CoroutineContext,
     ) {
-        val pending = ContentValues().apply { put(Media.IS_PENDING, 1) }
-        if (resolver.update(uri, pending, null, null) != 1) throw IOException("Unable to stage a probe fixture")
+        setPending(uri, true)
         val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException("Unable to open a probe fixture")
         destination.use { source.copyTo(it) }
         job.ensureActive()
-        val values = ContentValues().apply { put(Media.IS_PENDING, 0) }
-        if (resolver.update(uri, values, null, null) != 1) throw IOException("Unable to publish a probe fixture")
+        setPending(uri, false)
+    }
+
+    private fun setPending(
+        uri: Uri,
+        pending: Boolean,
+    ) {
+        val values = ContentValues().apply { put(Media.IS_PENDING, if (pending) 1 else 0) }
+        if (resolver.update(uri, values, null, null) != 1) throw IOException("Unable to update probe fixture state")
     }
 
     private data class Record(val uri: Uri, val pending: Boolean)
