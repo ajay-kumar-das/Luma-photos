@@ -84,7 +84,7 @@ class AndroidResourceMonitor(context: Context, private val onChanged: (ResourceS
             power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
             else -> Pressure.NORMAL
         }
-        onChanged(ResourceSnapshot(tier, maxOf(pressure, thermal, if (visible) Pressure.NORMAL else Pressure.CRITICAL), power.isPowerSaveMode, busy, false))
+        onChanged(ResourceSnapshot(tier, maxOf(pressure, thermal), power.isPowerSaveMode, busy && visible, false, visible))
     }
     override fun close() {
         if (!started) return
