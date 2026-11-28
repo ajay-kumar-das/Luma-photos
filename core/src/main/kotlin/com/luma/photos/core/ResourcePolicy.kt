@@ -7,7 +7,8 @@ data class ResourceSnapshot(
     val pressure: Pressure,
     val batterySaver: Boolean,
     val foregroundBusy: Boolean,
-    val heavySessionActive: Boolean
+    val heavySessionActive: Boolean,
+    val visible: Boolean = true
 )
 data class ResourceLimits(val cacheBytes: Long, val decodePermits: Int, val allowInference: Boolean)
 object ResourcePolicy {
@@ -23,8 +24,8 @@ object ResourcePolicy {
             Pressure.CRITICAL -> 0L
         }
         return ResourceLimits(
-            cache * 1024 * 1024,
-            if (state.tier == DeviceTier.LOW || state.pressure != Pressure.NORMAL) 1 else 2,
+            if (state.visible) cache * 1024 * 1024 else 0L,
+            if (!state.visible || state.tier == DeviceTier.LOW || state.pressure != Pressure.NORMAL) 1 else 2,
             state.pressure == Pressure.NORMAL && !state.batterySaver &&
                 !state.foregroundBusy && !state.heavySessionActive
         )
