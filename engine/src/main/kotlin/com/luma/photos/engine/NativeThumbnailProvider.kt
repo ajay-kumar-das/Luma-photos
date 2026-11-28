@@ -55,10 +55,8 @@ class NativeThumbnailProvider(
         }
 
     private suspend fun loadBitmap(request: ThumbnailRequest): Outcome<Bitmap> {
-        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
-        val authorization = access.authorize(request.ref, request.scope)
+        val authorization = authorizeDecode(request)
         if (authorization is Outcome.Error) return authorization
-        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
         coroutineContext.ensureActive()
         val signal = CancellationSignal()
         val result =
@@ -70,6 +68,16 @@ class NativeThumbnailProvider(
             }
         if (result is Outcome.Error) coroutineContext.ensureActive()
         return result ?: Outcome.Error(Failure.RETRYABLE)
+    }
+
+    private suspend fun authorizeDecode(request: ThumbnailRequest): Outcome<Unit> {
+        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
+        val authorization = access.authorize(request.ref, request.scope)
+        return when {
+            authorization is Outcome.Error -> authorization
+            access.scope() != request.scope -> Outcome.Error(Failure.STALE)
+            else -> authorization
+        }
     }
 
     private fun decode(
