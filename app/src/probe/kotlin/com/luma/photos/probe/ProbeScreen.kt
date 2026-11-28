@@ -54,7 +54,7 @@ internal fun probeAccessActions(
 }
 
 @Composable
-private fun probeAction(
+internal fun probeAction(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,

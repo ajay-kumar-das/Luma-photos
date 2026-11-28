@@ -31,6 +31,7 @@ import com.luma.photos.engine.AndroidResourceMonitor
 import com.luma.photos.engine.NativeThumbnailProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private const val THUMBNAIL_EDGE_PIXELS = 256
@@ -46,6 +47,7 @@ class ThumbnailProbeActivity : ComponentActivity() {
     private var resumed = false
     private var requestingAccess by mutableStateOf(false)
     private var accessKind by mutableStateOf(AccessKind.DENIED)
+    private var canPrepare by mutableStateOf(false)
     private var image by mutableStateOf<Bitmap?>(null)
     private var status by mutableStateOf("Waiting for fixture images")
     private val requestPhotoAccess =
@@ -65,6 +67,7 @@ class ThumbnailProbeActivity : ComponentActivity() {
         monitor.start()
         setContent {
             probeScreen(status, image) {
+                if (canPrepare) probeAction("Add 100 test photos", true, ::prepareFixtures)
                 probeAccessActions(accessKind, requestingAccess, ::requestAccess, ::openPhotoSettings)
             }
         }
@@ -81,12 +84,14 @@ class ThumbnailProbeActivity : ComponentActivity() {
         batch?.cancel()
         batch = null
         monitor.setForegroundBusy(false)
+        canPrepare = false
         image = null
         val scope = access.refresh(visible = true)
         native.updateAccess(scope)
         accessKind = scope.kind
         if (scope.kind == AccessKind.DENIED) {
-            status = "Allow access to the photos you want to use for the thumbnail test."
+            status = "Add the test photos first if you want to select them in Android’s permission dialog."
+            canPrepare = true
         } else {
             status = "Loading test photos…"
             batch = lifecycleScope.launch { runBatch(scope) }
@@ -104,10 +109,40 @@ class ThumbnailProbeActivity : ComponentActivity() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appUri))
     }
 
+    private fun prepareFixtures() {
+        if (!canPrepare) return
+        canPrepare = false
+        status = "Adding test photos…"
+        val scope = access.current
+        batch =
+            lifecycleScope.launch {
+                val added =
+                    try {
+                        ProbeFixtureInstaller(applicationContext).install()
+                        true
+                    } catch (_: IOException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                when {
+                    !added -> {
+                        status = "Couldn’t add the test photos. Check available storage and try again."
+                        canPrepare = true
+                    }
+                    scope.kind == AccessKind.DENIED -> {
+                        status = "Test photos added. Tap Allow photo access and select them when Android asks."
+                    }
+                    else -> runBatch(scope)
+                }
+            }
+    }
+
     private suspend fun runBatch(scope: AccessScope) {
         val fixtures = access.fixtures()
         if (fixtures.isEmpty()) {
-            status = "No accessible fixture images in Pictures/LumaPhase0"
+            status = "Add the included test photos to run the thumbnail test."
+            canPrepare = true
             return
         }
         val cookie = scope.epoch.toInt()

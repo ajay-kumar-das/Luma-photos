@@ -51,6 +51,8 @@ To repeat the vision smoke test, install `opencv-python-headless==4.12.0.88` and
 
 On a phone, open the probe and tap **Allow photo access** to display Android's permission dialog. On Android 14 or later, selecting only the test photos is sufficient. Use **Change selected photos** to update that selection, or **Open Settings** after a denial. The probe refreshes permission and starts a new batch when you return. The first handset report identified a blocked permission screen and text underneath the status bar. The probe now provides these controls and positions its content inside the safe drawing area.
 
+If the probe finds no accessible test photos, tap **Add 100 test photos**. The probe imports the bundled synthetic JPEGs into its own subfolder under `Pictures/LumaPhase0/`, then starts the thumbnail batch. A retry reuses completed images and resumes interrupted writes. The original fixture directory remains available for externally seeded runs. Both probe variants bundle the same fixture archive. The Compose baseline is unchanged.
+
 The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Use Android Build Tools 35.0.0 `apksigner sign --ks <test-keystore> --out <signed.apk> <unsigned.apk>` for each probe. Install on a dedicated handset with `adb -s <serial> install -g <signed.apk>`. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
 
 ```bash

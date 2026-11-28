@@ -18,11 +18,10 @@ import com.luma.photos.core.Revision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val MAX_FIXTURES = 100
-private const val FIXTURE_PATH = "Pictures/LumaPhase0/"
-
 internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolicy {
     private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    private val bundledPath = bundledFixturePath(context.packageName)
+    private val fixturePaths = setOf(FIXTURE_PATH, bundledPath)
     val permissions = ProbePhotoPermissions(Build.VERSION.SDK_INT)
 
     @Volatile
@@ -60,11 +59,16 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
             val matches =
                 context.contentResolver.query(
                     uri,
-                    arrayOf(MediaStore.Images.Media.SIZE, MediaStore.Images.Media.DATE_MODIFIED),
-                    fixtureQuery(),
+                    arrayOf(
+                        MediaStore.Images.Media.SIZE,
+                        MediaStore.Images.Media.DATE_MODIFIED,
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                    ),
+                    null,
                     null,
                 ).use { cursor ->
                     cursor != null && cursor.moveToFirst() &&
+                        cursor.getString(2) in fixturePaths &&
                         cursor.getLong(0) == ref.revision.bytes && cursor.getLong(1) == ref.revision.modifiedSeconds
                 }
             if (matches) Outcome.Ok(Unit) else Outcome.Error(Failure.STALE)
@@ -75,35 +79,35 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
     suspend fun fixtures(): List<MediaRef> =
         withContext(Dispatchers.IO) {
             try {
-                context.contentResolver.query(
-                    collection,
-                    arrayOf(
-                        MediaStore.Images.Media._ID,
-                        MediaStore.Images.Media.SIZE,
-                        MediaStore.Images.Media.DATE_MODIFIED,
-                    ),
-                    fixtureQuery().apply {
-                        putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_FIXTURES)
-                        putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media._ID))
-                        putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_ASCENDING)
-                    },
-                    null,
-                ).use { cursor ->
-                    buildList {
-                        while (size < MAX_FIXTURES && cursor?.moveToNext() == true) {
-                            val id = MediaId(MediaStore.VOLUME_EXTERNAL_PRIMARY, cursor.getLong(0))
-                            add(MediaRef(id, Revision("fixture", null, cursor.getLong(2), cursor.getLong(1))))
-                        }
-                    }
-                }
+                readFixtures(bundledPath).takeIf { it.size == MAX_FIXTURES } ?: readFixtures(FIXTURE_PATH)
             } catch (_: SecurityException) {
                 emptyList()
             }
         }
 
-    private fun fixtureQuery() =
-        Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Images.Media.RELATIVE_PATH} = ?")
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(FIXTURE_PATH))
+    private fun readFixtures(path: String): List<MediaRef> =
+        context.contentResolver.query(
+            collection,
+            arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.DISPLAY_NAME,
+            ),
+            Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Images.Media.RELATIVE_PATH} = ?")
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path))
+                putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_FIXTURES)
+                putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DISPLAY_NAME))
+                putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_ASCENDING)
+            },
+            null,
+        ).use { cursor ->
+            buildList {
+                while (size < MAX_FIXTURES && cursor?.moveToNext() == true) {
+                    val id = MediaId(MediaStore.VOLUME_EXTERNAL_PRIMARY, cursor.getLong(0))
+                    add(MediaRef(id, Revision("fixture", null, cursor.getLong(2), cursor.getLong(1))))
+                }
+            }
         }
 }

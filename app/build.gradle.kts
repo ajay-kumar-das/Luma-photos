@@ -32,8 +32,13 @@ android {
         }
     }
     listOf("nativeProbe", "coilProbe").forEach { variant ->
+        productFlavors.named(variant) {
+            versionCode = 2
+            versionName = "0.1.1"
+        }
         sourceSets.named(variant) {
             java.srcDir("src/probe/kotlin")
+            assets.srcDir("src/probe/assets")
             manifest.srcFile("src/probe/AndroidManifest.xml")
         }
     }
