@@ -16,7 +16,6 @@ import com.luma.photos.core.ResourceLimits
 import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
@@ -56,24 +55,18 @@ class NativeThumbnailProvider(
         }
 
     private suspend fun loadBitmap(request: ThumbnailRequest): Outcome<Bitmap> {
+        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
+        val authorization = access.authorize(request.ref, request.scope)
+        if (authorization is Outcome.Error) return authorization
+        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
+        coroutineContext.ensureActive()
         val signal = CancellationSignal()
         val result =
             decoder.run(
                 cancel = signal::cancel,
                 discard = { result: Outcome<Bitmap> -> if (result is Outcome.Ok) result.value.recycle() },
             ) {
-                val authorization = runBlocking {
-                    if (access.scope() != request.scope) {
-                        Outcome.Error(Failure.STALE)
-                    } else {
-                        access.authorize(request.ref, request.scope)
-                    }
-                }
-                when {
-                    authorization is Outcome.Error -> authorization
-                    signal.isCanceled -> Outcome.Error(Failure.RETRYABLE)
-                    else -> decode(request, signal)
-                }
+                if (signal.isCanceled) Outcome.Error(Failure.RETRYABLE) else decode(request, signal)
             }
         if (result is Outcome.Error) coroutineContext.ensureActive()
         return result ?: Outcome.Error(Failure.RETRYABLE)
