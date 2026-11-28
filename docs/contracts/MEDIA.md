@@ -1,2 +1,0 @@
-# Media contract
-Identity is volume + MediaStore row ID; revision includes provider epoch, generation where supported, modified time and size. API 29 uses reconciliation fallback. Sort by capture time then volume and ID. Cursor is bound to catalog revision and filter; stale cursors invalidate. Bound page sizes to 1–200. Never query or decode all originals at once. Partial permission must not be interpreted as deletion. All suspend calls main-safe; cancellation propagates. No AI dependency on browsing path.
