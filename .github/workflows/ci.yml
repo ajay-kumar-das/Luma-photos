@@ -1,5 +1,7 @@
 name: Android baseline CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -20,13 +22,16 @@ jobs:
       - name: Verify baseline APK and permissions
         run: |
           set -euo pipefail
-          apk=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
-          test -n "$apk"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          test "${#apks[@]}" -gt 0
+          for apk in "${apks[@]}"; do
           bytes=$(stat -c%s "$apk")
           echo "Baseline APK bytes: $bytes" >> "$GITHUB_STEP_SUMMARY"
           test "$bytes" -lt 25000000
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
           if grep -q android.permission.INTERNET permissions.txt; then exit 1; fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: baseline-release
