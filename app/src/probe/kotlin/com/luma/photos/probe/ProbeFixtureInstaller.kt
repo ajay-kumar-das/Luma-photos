@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
 import kotlin.coroutines.CoroutineContext
 
 private val installMutex = Mutex()
@@ -32,10 +33,13 @@ internal class ProbeFixtureInstaller(private val context: Context) {
             installMutex.withLock {
                 val job = currentCoroutineContext()
                 val records = readOwnedRecords()
-                val published = records.filterValues { !it.pending }.keys
-                readFixtureArchive(context.assets.open(FIXTURE_ARCHIVE), published) { name, source ->
+                readFixtureArchive(context.assets.open(FIXTURE_ARCHIVE), emptySet()) { name, source ->
                     job.ensureActive()
-                    writePhoto(records[name]?.uri ?: createPending(name), source, job)
+                    val expected = source.readBytes()
+                    val record = records[name]
+                    if (record == null || record.pending || !matches(record.uri, expected)) {
+                        writePhoto(record?.uri ?: createPending(name), expected.inputStream(), job)
+                    }
                 }
             }
         }
@@ -65,6 +69,21 @@ internal class ProbeFixtureInstaller(private val context: Context) {
         }
     }
 
+    private fun matches(uri: Uri, expected: ByteArray): Boolean {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val expectedHash = digest.digest(expected)
+        val actualHash = resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var count = input.read(buffer)
+            while (count != -1) {
+                digest.update(buffer, 0, count)
+                count = input.read(buffer)
+            }
+            digest.digest()
+        }
+        return actualHash != null && MessageDigest.isEqual(expectedHash, actualHash)
+    }
+
     private fun createPending(name: String): Uri {
         val values =
             ContentValues().apply {
@@ -81,6 +100,8 @@ internal class ProbeFixtureInstaller(private val context: Context) {
         source: InputStream,
         job: CoroutineContext,
     ) {
+        val pending = ContentValues().apply { put(Media.IS_PENDING, 1) }
+        if (resolver.update(uri, pending, null, null) != 1) throw IOException("Unable to stage a probe fixture")
         val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException("Unable to open a probe fixture")
         destination.use { source.copyTo(it) }
         job.ensureActive()
