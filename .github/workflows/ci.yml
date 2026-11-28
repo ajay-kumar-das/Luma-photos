@@ -1,0 +1,29 @@
+name: Android baseline CI
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle :core:test :app:lintDebug :app:assembleRelease
+      - name: Verify baseline APK and permissions
+        run: |
+          set -euo pipefail
+          apk=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
+          test -n "$apk"
+          bytes=$(stat -c%s "$apk")
+          echo "Baseline APK bytes: $bytes" >> "$GITHUB_STEP_SUMMARY"
+          test "$bytes" -lt 25000000
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > permissions.txt
+          if grep -q android.permission.INTERNET permissions.txt; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: baseline-release
+          path: app/build/outputs/apk/release/*.apk
