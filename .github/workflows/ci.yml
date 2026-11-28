@@ -14,11 +14,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - run: gradle :core:test :core:koverXmlReport :app:lintDebug :app:assembleRelease
+      - run: gradle :core:test :engine:testDebugUnitTest :core:koverXmlReport :app:lintDebug :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: domain-coverage
           path: core/build/reports/kover/
+          if-no-files-found: error
       - name: Verify baseline APK and permissions
         run: |
           set -euo pipefail
