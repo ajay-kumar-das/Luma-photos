@@ -11,5 +11,14 @@ class ResourcePolicyTest {
     @Test fun idleAllowsInference() { assertTrue(ResourcePolicy.evaluate(normal).allowInference) }
     @Test fun foregroundBlocksInference() { assertFalse(ResourcePolicy.evaluate(normal.copy(foregroundBusy = true)).allowInference) }
     @Test fun batterySaverBlocksInference() { assertFalse(ResourcePolicy.evaluate(normal.copy(batterySaver = true)).allowInference) }
+    @Test fun hiddenTrimsCacheWithoutBlockingBackgroundInference() {
+        val limits = ResourcePolicy.evaluate(normal.copy(visible = false))
+        assertEquals(0L, limits.cacheBytes)
+        assertEquals(1, limits.decodePermits)
+        assertTrue(limits.allowInference)
+    }
+    @Test fun hiddenCriticalPressureStillBlocksInference() {
+        assertFalse(ResourcePolicy.evaluate(normal.copy(visible = false, pressure = Pressure.CRITICAL)).allowInference)
+    }
     @Test fun heavySessionBlocksInference() { assertFalse(ResourcePolicy.evaluate(normal.copy(heavySessionActive = true)).allowInference) }
 }
