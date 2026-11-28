@@ -1,24 +1,19 @@
 package com.luma.photos.core
 
-/** Serializes admission and policy changes; no lock is held during workload execution. */
+/** One admission authority; leases are identity-checked and cannot be forged. */
 class HeavySessionGate(initial: ResourceSnapshot) {
-    private var state = initial.copy(heavySessionActive = false)
-    private var active = false
-    @Synchronized fun update(snapshot: ResourceSnapshot) {
-        state = snapshot.copy(heavySessionActive = false)
+    private var state = initial
+    private var active: AutoCloseable? = null
+    @Synchronized fun update(snapshot: ResourceSnapshot) { state = snapshot }
+    @Synchronized fun tryAcquireInference(): AutoCloseable? {
+        if (active != null || !ResourcePolicy.evaluate(state).allowInference) return null
+        val lease = object : AutoCloseable {
+            override fun close() { release(this) }
+        }
+        active = lease
+        return lease
     }
-    @Synchronized fun tryAcquireInference(): Lease? {
-        if (active || !ResourcePolicy.evaluate(state).allowInference) return null
-        active = true
-        return Lease(this)
-    }
-    @Synchronized private fun release(lease: Lease) {
-        if (lease.closed) return
-        lease.closed = true
-        active = false
-    }
-    class Lease internal constructor(private val owner: HeavySessionGate) : AutoCloseable {
-        internal var closed = false
-        override fun close() = owner.release(this)
+    @Synchronized private fun release(lease: AutoCloseable) {
+        if (active === lease) active = null
     }
 }
