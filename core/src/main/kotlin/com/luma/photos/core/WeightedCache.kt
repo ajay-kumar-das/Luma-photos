@@ -13,11 +13,11 @@ class WeightedCache<K : Any, V : Any>(initialBudget: Long, private val weigh: (V
         val weight = weigh(value)
         require(weight > 0)
         synchronized(this) {
-        entries.remove(key)?.let { used -= it.bytes }
-        if (weight > budget) return
-        evictTo(budget - weight)
-        entries[key] = Entry(value, weight)
-        used += weight
+            entries.remove(key)?.let { used -= it.bytes }
+            if (weight > budget) return
+            evictTo(budget - weight)
+            entries[key] = Entry(value, weight)
+            used += weight
         }
     }
     @Synchronized fun resize(bytes: Long) {
