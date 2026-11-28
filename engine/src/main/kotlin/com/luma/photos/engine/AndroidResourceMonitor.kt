@@ -23,6 +23,7 @@ class AndroidResourceMonitor(context: Context, private val onChanged: (ResourceS
     }
     private var pressure = Pressure.NORMAL
     private var busy = false
+    private var visible = false
     private var started = false
     private val thermalListener = PowerManager.OnThermalStatusChangedListener { publish() }
     private val receiver = object : android.content.BroadcastReceiver() {
@@ -49,10 +50,22 @@ class AndroidResourceMonitor(context: Context, private val onChanged: (ResourceS
         publish()
     }
     fun setForegroundBusy(value: Boolean) { busy = value; publish() }
-    /** Explicit recovery signal after caller verifies pressure has subsided. */
-    fun clearMemoryPressure() { pressure = Pressure.NORMAL; publish() }
+    /** Call from the application visibility lifecycle, not each grid cell. */
+    fun setVisible(value: Boolean) {
+        visible = value
+        if (value) {
+            val info = ActivityManager.MemoryInfo()
+            activity.getMemoryInfo(info)
+            pressure = if (info.lowMemory) Pressure.CRITICAL else Pressure.NORMAL
+        }
+        publish()
+    }
     override fun onTrimMemory(level: Int) {
-        // UI_HIDDEN is a lifecycle signal, not a memory pressure signal.
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            visible = false
+            publish()
+            return
+        }
         val next = when {
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> Pressure.CRITICAL
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> Pressure.CRITICAL
@@ -71,7 +84,7 @@ class AndroidResourceMonitor(context: Context, private val onChanged: (ResourceS
             power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
             else -> Pressure.NORMAL
         }
-        onChanged(ResourceSnapshot(tier, maxOf(pressure, thermal), power.isPowerSaveMode, busy, false))
+        onChanged(ResourceSnapshot(tier, maxOf(pressure, thermal, if (visible) Pressure.NORMAL else Pressure.CRITICAL), power.isPowerSaveMode, busy, false))
     }
     override fun close() {
         if (!started) return
