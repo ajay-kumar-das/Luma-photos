@@ -10,9 +10,25 @@ PR #7 is the Phase 0 review branch. The review boundary remains in effect. Phase
 - Native decoding has bounded nonwaiting admission. Cancellation signals the resolver. The decode permit stays with the worker until native work returns, and exceptions complete the caller. Duplicate in-flight keys get typed backpressure. The thumbnail session authorizes before decoding and on all publication paths. Epoch advancement cancels old work and clears the byte-weighted cache. Unpublished bitmaps are recycled by their owner. Published references are read-only, and consumers must drop them on scope changes.
 - Visibility trims cache independently of pressure. The monitor samples system pressure at foreground entry, handles available trim callbacks, and observes power saver and thermal changes. A healthy foreground sample is system-wide and provides no measurement of app memory recovery. Foreground interaction, pressure, power saver, and the existing heavy-session lease gate govern admission. Durable workload constraints and integration belong to later phases.
 
+## Verification evidence
+
+The local suite recorded 35 core tests and 14 engine tests in each of debug and release, for 63 executions with zero failures. Core Kover line coverage was 106 of 107 lines, or 99.07%. Android release lint ran in app, data, engine and feature and reported zero errors. Nonfatal advisories remain for newer dependency versions, optional ChromeOS ABI support, and the placeholder shell's launcher icon. The architecture regression confirmed rejection of the injected edge.
+
+The first hosted follow-up failed because `sdkmanager` was outside PATH. CI now uses the declared SDK root and installs the two packages only when needed. The next run exposed a ktlint parameter layout finding, which was formatted and rechecked locally. [Hosted SDK failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139015723) · [Hosted format failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139246062)
+
 ## Release artifacts
 
-The minified, resource-shrunk baseline contains the Compose shell. The native and Coil probes reach the monitor, access policy, cache and native decoder from launchable activities, so their sizes capture code retained by R8. The Coil probe adds `coil-core:3.1.0` under Apache-2.0 and uses the same native fetcher and cache. Coil memory, disk, network caches, and service discovery are disabled in the probe. The measurement separates the wrapper overhead from the Android decoder. The manifest gate checks every ARM64 release artifact for size and INTERNET permission. Model-inclusive APK feasibility remains open.
+The minified, resource-shrunk baseline contains the Compose shell. The native and Coil probes reach the monitor, access policy, cache and native decoder from launchable activities, so their sizes capture code retained by R8. The Coil probe adds `coil-core:3.1.0` under Apache-2.0 and uses the same native fetcher and cache. Coil memory, disk, network caches, and service discovery are disabled in the probe. The comparison holds the platform decoder and cache constant. The Coil path adds request dispatch and a publication authorization check. The license travels with the probe. Android 12+ backup and transfer rules exclude app data in addition to the legacy backup flag. The manifest gate checks every ARM64 release artifact for size and INTERNET permission. Model-inclusive APK feasibility remains open.
+
+The first local ARM64 R8 builds measured the following unsigned APKs, before the backup-rule and license additions. The R8 maps show the monitor, cancellation bridge, thumbnail session and Android adapter in both probes, and the Coil loader in the Coil probe. All three APKs passed manifest and ZIP-alignment checks.
+
+| ARM64 build | Bytes |
+| --- | ---: |
+| Compose baseline | 1,058,913 |
+| Native thumbnail probe | 1,108,177 |
+| Coil thumbnail probe | 1,273,528 |
+
+The [PR #7 report](https://github.com/ajay-kumar-das/Luma-photos/pull/7) carries the measurements and CI links for the exact review revision.
 
 ## Offline model feasibility
 
@@ -33,7 +49,7 @@ To repeat the vision smoke test, install `opencv-python-headless==4.12.0.88` and
 
 ## Physical runs pending
 
-The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Install locally signed release probes on a dedicated handset. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
+The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Use Android Build Tools 35.0.0 `apksigner sign --ks <test-keystore> --out <signed.apk> <unsigned.apk>` for each probe. Install on a dedicated handset with `adb -s <serial> install -g <signed.apk>`. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
 
 ```bash
 ./gradlew :app:assembleRelease

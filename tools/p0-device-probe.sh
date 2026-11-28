@@ -10,6 +10,7 @@ esac
 output=${2:?Supply an output directory}
 mkdir -p "$output"
 activity=com.luma.photos.probe.ThumbnailProbeActivity
+trace="/data/misc/perfetto-traces/luma-p0-$package-$$.perfetto-trace"
 adb get-state
 [[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') != 1 ]]
 adb shell pm path "$package" | grep '^package:'
@@ -20,7 +21,7 @@ adb shell dumpsys thermalservice > "$output/thermal-before.txt"
 adb shell dumpsys batterystats "$package" > "$output/battery-before.txt"
 adb shell am force-stop "$package"
 
-cat <<TRACE | adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/luma-p0.perfetto-trace --background-wait
+cat <<TRACE | adb shell perfetto --txt -c - -o "$trace" --background-wait
 buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources {
   config {
@@ -34,7 +35,17 @@ data_sources {
     }
   }
 }
-data_sources { config { name: "android.power" } }
+data_sources {
+  config {
+    name: "android.power"
+    android_power_config {
+      battery_poll_ms: 1000
+      battery_counters: BATTERY_COUNTER_CHARGE
+      battery_counters: BATTERY_COUNTER_CURRENT
+      collect_power_rails: true
+    }
+  }
+}
 duration_ms: 70000
 TRACE
 adb shell am start -W -n "$package/$activity" | tee "$output/startup.txt"
@@ -49,4 +60,4 @@ adb shell dumpsys meminfo -d "$package" > "$output/meminfo-after-idle.txt"
 adb shell dumpsys thermalservice > "$output/thermal-after.txt"
 adb shell dumpsys batterystats "$package" > "$output/battery-after.txt"
 sleep 6
-adb pull /data/misc/perfetto-traces/luma-p0.perfetto-trace "$output/"
+adb pull "$trace" "$output/"
