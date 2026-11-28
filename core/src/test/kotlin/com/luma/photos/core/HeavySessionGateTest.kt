@@ -27,12 +27,18 @@ class HeavySessionGateTest {
         gate.update(normal.copy(pressure = Pressure.CRITICAL))
         assertNull(gate.tryAcquireInference())
     }
+    @Test fun externalHeavySessionBlocksAdmission() {
+        val gate = HeavySessionGate(normal.copy(heavySessionActive = true))
+        assertNull(gate.tryAcquireInference())
+        gate.update(normal)
+        requireNotNull(gate.tryAcquireInference()).close()
+    }
     @Test fun simultaneousRequestsOnlyOneWins() {
         val gate = HeavySessionGate(normal)
         val pool = Executors.newFixedThreadPool(4)
         val start = CountDownLatch(1)
         try {
-            val futures = (1..4).map { pool.submit<HeavySessionGate.Lease?> { start.await(); gate.tryAcquireInference() } }
+            val futures = (1..4).map { pool.submit<AutoCloseable?> { start.await(); gate.tryAcquireInference() } }
             start.countDown()
             val leases = futures.mapNotNull { it.get(5, TimeUnit.SECONDS) }
             try { assertEquals(1, leases.size) } finally { leases.forEach { it.close() } }
