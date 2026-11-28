@@ -13,7 +13,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlin.coroutines.resume
 
 /** Experimental native adapter. Executor and permits are shared and owned by the caller.
@@ -30,7 +29,7 @@ class NativeThumbnailProvider(
         // Conservative spike limit, not a general decoded-memory guarantee.
         if (request.size.width.toLong() * request.size.height > 512L * 512L)
             return Outcome.Error(Failure.UNSUPPORTED)
-        return permits.withPermit {
+        return run {
             when (val authorized = access.authorize(request.ref, request.scope)) {
                 is Outcome.Error -> authorized
                 is Outcome.Ok -> {
@@ -53,12 +52,14 @@ class NativeThumbnailProvider(
         }
     }
 
-    private suspend fun decode(request: ThumbnailRequest): Outcome<Bitmap> =
-        suspendCancellableCoroutine { continuation ->
+    private suspend fun decode(request: ThumbnailRequest): Outcome<Bitmap> {
+        permits.acquire()
+        return suspendCancellableCoroutine { continuation ->
             val signal = CancellationSignal()
             continuation.invokeOnCancellation { signal.cancel() }
             try {
                 executor.execute {
+                    try {
                     if (!continuation.isActive) return@execute
                     val result: Outcome<Bitmap> = try {
                         val uri = ContentUris.withAppendedId(
@@ -77,9 +78,12 @@ class NativeThumbnailProvider(
                     continuation.resume(result) { _, value, _ ->
                         if (value is Outcome.Ok) value.value.recycle()
                     }
+                    } finally { permits.release() }
                 }
             } catch (_: RejectedExecutionException) {
+                permits.release()
                 continuation.resume(Outcome.Error(Failure.RETRYABLE))
             }
         }
+    }
 }
