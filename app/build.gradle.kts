@@ -7,3 +7,5 @@ android { namespace = "com.luma.photos"; compileSdk = 35
 }
 kotlin { jvmToolchain(17) }
 dependencies { implementation(project(":feature")); implementation(project(":data")); implementation(project(":engine")); implementation(project(":core")); implementation("androidx.activity:activity-compose:1.10.1"); implementation(platform("androidx.compose:compose-bom:2025.04.01")); implementation("androidx.compose.foundation:foundation") }
+
+dependencies { implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1") }
