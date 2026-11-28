@@ -1,6 +1,5 @@
 package com.luma.photos.probe
 
-import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
@@ -24,6 +23,7 @@ private const val FIXTURE_PATH = "Pictures/LumaPhase0/"
 
 internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolicy {
     private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    val permissions = ProbePhotoPermissions(Build.VERSION.SDK_INT)
 
     @Volatile
     var current = AccessScope(0, AccessKind.DENIED)
@@ -34,17 +34,7 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
         return current
     }
 
-    private fun permission(): AccessKind =
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                granted(Manifest.permission.READ_MEDIA_IMAGES) -> AccessKind.FULL
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
-                granted(Manifest.permission.READ_EXTERNAL_STORAGE) -> AccessKind.FULL
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-                granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ->
-                AccessKind.SELECTED
-            else -> AccessKind.DENIED
-        }
+    private fun permission(): AccessKind = permissions.scope(::granted)
 
     private fun granted(permission: String): Boolean {
         return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

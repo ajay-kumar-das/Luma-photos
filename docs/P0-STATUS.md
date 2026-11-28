@@ -12,7 +12,7 @@ PR #7 is the Phase 0 review branch. The review boundary remains in effect. Phase
 
 ## Verification evidence
 
-The local suite recorded 35 core tests and 14 engine tests in each of debug and release, for 63 executions with zero failures. Core Kover line coverage was 106 of 107 lines, or 99.07%. Android release lint ran in app, data, engine and feature and reported zero errors. Nonfatal advisories remain for newer dependency versions, optional ChromeOS ABI support, and the placeholder shell's launcher icon. The architecture regression confirmed rejection of the injected edge. [First green push run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139402700) · [First green PR run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139408097)
+The original local suite recorded 35 core tests and 14 engine tests in each of debug and release, for 63 executions with zero failures. The handset follow-up adds three native probe permission tests in each build type, covering legacy storage, Android 13 and Android 14+ grants. Core Kover line coverage was 106 of 107 lines, or 99.07%. Android release lint ran in app, data, engine and feature and reported zero errors. Nonfatal advisories remain for newer dependency versions, optional ChromeOS ABI support, and the placeholder shell's launcher icon. The architecture regression confirmed rejection of the injected edge. [First green push run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139402700) · [First green PR run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139408097)
 
 The first hosted follow-up failed because `sdkmanager` was outside PATH. CI now uses the declared SDK root and installs the two packages only when needed. The next run exposed a ktlint parameter layout finding, which was formatted and rechecked locally. [Hosted SDK failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139015723) · [Hosted format failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139246062)
 
@@ -48,6 +48,8 @@ tools/p0-ocr-probe.py /tmp/luma-p0-models/eng.traineddata /usr/share/fonts/truet
 To repeat the vision smoke test, install `opencv-python-headless==4.12.0.88` and `numpy==2.2.6` in a host virtual environment. Run `tools/p0-vision-probe.py /tmp/luma-p0-models`. It gives the pinned download URL for each missing model and verifies every SHA-256 before inference.
 
 ## Physical runs pending
+
+On a phone, open the probe and tap **Allow photo access** to display Android's permission dialog. On Android 14 or later, selecting only the test photos is sufficient. Use **Change selected photos** to update that selection, or **Open Settings** after a denial. The probe refreshes permission and starts a new batch when you return. The first handset report identified a blocked permission screen and text underneath the status bar. The probe now provides these controls and positions its content inside the safe drawing area.
 
 The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Use Android Build Tools 35.0.0 `apksigner sign --ks <test-keystore> --out <signed.apk> <unsigned.apk>` for each probe. Install on a dedicated handset with `adb -s <serial> install -g <signed.apk>`. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
 

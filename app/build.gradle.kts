@@ -72,4 +72,5 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
     "coilProbeImplementation"(libs.coil.core)
+    testImplementation(libs.junit)
 }

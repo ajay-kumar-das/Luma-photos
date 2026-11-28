@@ -1,22 +1,22 @@
 package com.luma.photos.probe
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.Trace
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
@@ -43,11 +43,20 @@ class ThumbnailProbeActivity : ComponentActivity() {
     private lateinit var provider: ProbeThumbnailProvider
     private lateinit var monitor: AndroidResourceMonitor
     private var batch: Job? = null
+    private var resumed = false
+    private var requestingAccess by mutableStateOf(false)
+    private var accessKind by mutableStateOf(AccessKind.DENIED)
     private var image by mutableStateOf<Bitmap?>(null)
     private var status by mutableStateOf("Waiting for fixture images")
+    private val requestPhotoAccess =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            requestingAccess = false
+            if (resumed) refreshFixtures()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         access = ProbeMediaAccess(this)
         val hidden = ResourceSnapshot(DeviceTier.LOW, Pressure.NORMAL, false, false, false, visible = false)
         native = NativeThumbnailProvider(contentResolver, access, access.current, ResourcePolicy.evaluate(hidden))
@@ -55,21 +64,44 @@ class ThumbnailProbeActivity : ComponentActivity() {
         monitor = AndroidResourceMonitor(this) { native.updateLimits(ResourcePolicy.evaluate(it)) }
         monitor.start()
         setContent {
-            Column(Modifier.padding(24.dp)) {
-                BasicText(status)
-                image?.let { Image(it.asImageBitmap(), "Last fixture thumbnail") }
+            probeScreen(status, image) {
+                probeAccessActions(accessKind, requestingAccess, ::requestAccess, ::openPhotoSettings)
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         monitor.setVisible(true)
+        if (!requestingAccess) refreshFixtures()
+    }
+
+    private fun refreshFixtures() {
+        batch?.cancel()
+        batch = null
+        monitor.setForegroundBusy(false)
+        image = null
         val scope = access.refresh(visible = true)
         native.updateAccess(scope)
-        status = "Media read permission is required for the fixture probe"
-        if (scope.kind == AccessKind.DENIED) return
-        batch = lifecycleScope.launch { runBatch(scope) }
+        accessKind = scope.kind
+        if (scope.kind == AccessKind.DENIED) {
+            status = "Allow access to the photos you want to use for the thumbnail test."
+        } else {
+            status = "Loading test photos…"
+            batch = lifecycleScope.launch { runBatch(scope) }
+        }
+    }
+
+    private fun requestAccess() {
+        if (requestingAccess) return
+        requestingAccess = true
+        requestPhotoAccess.launch(access.permissions.request())
+    }
+
+    private fun openPhotoSettings() {
+        val appUri = Uri.fromParts("package", packageName, null)
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appUri))
     }
 
     private suspend fun runBatch(scope: AccessScope) {
@@ -102,6 +134,7 @@ class ThumbnailProbeActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        resumed = false
         batch?.cancel()
         batch = null
         native.updateAccess(access.refresh(visible = false))
