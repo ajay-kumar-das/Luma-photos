@@ -161,7 +161,10 @@ class AndroidResourceMonitor(
 
 private fun checkMainThread() = check(Looper.myLooper() == Looper.getMainLooper())
 
-private fun registerPowerReceiver(app: Context, receiver: BroadcastReceiver) {
+private fun registerPowerReceiver(
+    app: Context,
+    receiver: BroadcastReceiver,
+) {
     val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
