@@ -46,7 +46,9 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
             else -> AccessKind.DENIED
         }
 
-    private fun granted(permission: String): Boolean = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    private fun granted(permission: String): Boolean {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
 
     override suspend fun scope() = current
 
