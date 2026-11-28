@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolicy {
     private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     private val bundledPath = bundledFixturePath(context.packageName)
-    private val fixturePaths = setOf(FIXTURE_PATH, bundledPath)
+    private val expectedNames = (0 until MAX_FIXTURES).mapTo(mutableSetOf(), ::fixtureName)
     val permissions = ProbePhotoPermissions(Build.VERSION.SDK_INT)
 
     @Volatile
@@ -47,7 +47,7 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
     ): Outcome<Unit> =
         withContext(Dispatchers.IO) {
             when {
-                scope != current -> Outcome.Error(Failure.STALE)
+                scope != current || ref.id.volume != MediaStore.VOLUME_EXTERNAL_PRIMARY -> Outcome.Error(Failure.STALE)
                 scope.kind != permission() || scope.kind == AccessKind.DENIED -> Outcome.Error(Failure.DENIED)
                 else -> checkFixture(ref)
             }
@@ -63,12 +63,16 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
                         MediaStore.Images.Media.SIZE,
                         MediaStore.Images.Media.DATE_MODIFIED,
                         MediaStore.Images.Media.RELATIVE_PATH,
+                        MediaStore.Images.Media.DISPLAY_NAME,
+                        MediaStore.Images.Media.OWNER_PACKAGE_NAME,
                     ),
                     null,
                     null,
                 ).use { cursor ->
                     cursor != null && cursor.moveToFirst() &&
-                        cursor.getString(2) in fixturePaths &&
+                        cursor.getString(2) == bundledPath &&
+                        cursor.getString(3) in expectedNames &&
+                        cursor.getString(4) == context.packageName &&
                         cursor.getLong(0) == ref.revision.bytes && cursor.getLong(1) == ref.revision.modifiedSeconds
                 }
             if (matches) Outcome.Ok(Unit) else Outcome.Error(Failure.STALE)
@@ -79,7 +83,7 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
     suspend fun fixtures(): List<MediaRef> =
         withContext(Dispatchers.IO) {
             try {
-                readFixtures(bundledPath).takeIf { it.size == MAX_FIXTURES } ?: readFixtures(FIXTURE_PATH)
+                readFixtures(bundledPath).takeIf { it.size == MAX_FIXTURES }.orEmpty()
             } catch (_: SecurityException) {
                 emptyList()
             }
@@ -95,16 +99,21 @@ internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolic
                 MediaStore.Images.Media.DISPLAY_NAME,
             ),
             Bundle().apply {
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Images.Media.RELATIVE_PATH} = ?")
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path))
-                putInt(ContentResolver.QUERY_ARG_LIMIT, MAX_FIXTURES)
+                putString(
+                    ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME} = ?",
+                )
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path, context.packageName))
                 putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DISPLAY_NAME))
                 putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_ASCENDING)
             },
             null,
         ).use { cursor ->
             buildList {
-                while (size < MAX_FIXTURES && cursor?.moveToNext() == true) {
+                val names = mutableSetOf<String>()
+                while (cursor?.moveToNext() == true) {
+                    val name = cursor.getString(3)
+                    if (name !in expectedNames || !names.add(name)) return emptyList()
                     val id = MediaId(MediaStore.VOLUME_EXTERNAL_PRIMARY, cursor.getLong(0))
                     add(MediaRef(id, Revision("fixture", null, cursor.getLong(2), cursor.getLong(1))))
                 }
