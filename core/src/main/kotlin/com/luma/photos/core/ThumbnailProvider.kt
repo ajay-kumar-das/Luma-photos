@@ -5,7 +5,7 @@ data class ThumbnailSize(val width: Int, val height: Int) {
 }
 data class ThumbnailRequest(val ref: MediaRef, val size: ThumbnailSize, val scope: AccessScope)
 /** Implementations must authorize before decoding and revalidate before publication.
- * Cancellation propagates; caller owns the returned image according to adapter contract.
+ * Cancellation propagates; published images are shared read-only references; consumers must not dispose or mutate them.
  * No unbounded cache or queue. Image type is supplied by the platform adapter.
  */
 interface ThumbnailProvider<out Image> {
