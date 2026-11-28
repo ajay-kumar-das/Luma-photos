@@ -7,3 +7,5 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies { implementation(project(":core")) }
+
+dependencies { implementation(libs.coroutines.android) }
