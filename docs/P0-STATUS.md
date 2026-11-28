@@ -1,4 +1,51 @@
-# P0 status — review remediation
-PR #7 remains draft. CI #81 passed for pre-remediation commit 098deb8. Minimal shell may strip unused engine code via R8; APK gate is baseline only. 32 unit tests written, latest execution pending. Native thumbnail adapter now uses nonwaiting admission, worker-owned permit, exceptional completion and shared read-only published bitmap contract. Heavy gate preserves external state and identity-checks leases. Cache weighing outside lock. CI read-only permissions and all APK checks. Remaining blockers: native adapter/executor concurrency and cancellation tests, permission epoch integration, cache ownership and dedup integration, Android lifecycle/pressure recovery, wrapper/checksum, static analysis, coverage threshold, architecture enforcement, physical benchmarks and model feasibility. No production readiness claim. Review full latest diff and resolve high findings before merge.
+# Phase 0 status
 
-Third remediation: CI #100 passed before visibility separation. 37 tests written across core and engine. Visibility now trims cache independently of pressure; hidden inference eligibility still subject to WorkManager constraints. Kover 90% threshold configured, not yet verified. Native cancellation/permission integration, wrapper, static analysis, architecture gates and physical evidence remain open. Keep draft; next phase must branch from merged main only.
+PR #7 is the Phase 0 review branch. The review boundary remains in effect. Phase 1 follows architect approval and merge of Phase 0.
+
+## Build and review findings
+
+- CI #120 rejected AGP's generated self-reference. The positive architecture gate passed in #126 at `293c85d`. That run then stopped at 27 core Detekt findings. The gate inspects every configuration for forbidden inter-module references. A separate test injects `:data -> :engine` and requires that exact rejection. [CI #120](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46136690648) · [CI #126](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46136891034)
+- Added the official Gradle 8.11.1 wrapper and distribution SHA-256 `f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6`. The wrapper JAR also matched Gradle's published SHA-256. CI checks the wrapper and uses JDK 17, pinned dependency versions, and the declared Android SDK packages. Detekt and ktlint report source violations directly. [Gradle checksums](https://gradle.org/release-checksums/)
+- The branch targeted API 35 while the product requires the current submission API. Set compile and target SDK to 36, with minimum API 29. The package measurement covers the ARM64 configuration. ARM32 remains an optional separate validation. [Google Play target policy](https://support.google.com/googleplay/android-developer/answer/11926878) · [Android SDK setup](https://developer.android.com/about/versions/16/setup-sdk)
+- Native decoding has bounded nonwaiting admission. Cancellation signals the resolver. The decode permit stays with the worker until native work returns, and exceptions complete the caller. Duplicate in-flight keys get typed backpressure. The thumbnail session authorizes before decoding and on all publication paths. Epoch advancement cancels old work and clears the byte-weighted cache. Unpublished bitmaps are recycled by their owner. Published references are read-only, and consumers must drop them on scope changes.
+- Visibility trims cache independently of pressure. The monitor samples system pressure at foreground entry, handles available trim callbacks, and observes power saver and thermal changes. A healthy foreground sample is system-wide and provides no measurement of app memory recovery. Foreground interaction, pressure, power saver, and the existing heavy-session lease gate govern admission. Durable workload constraints and integration belong to later phases.
+
+## Release artifacts
+
+The minified, resource-shrunk baseline contains the Compose shell. The native and Coil probes reach the monitor, access policy, cache and native decoder from launchable activities, so their sizes capture code retained by R8. The Coil probe adds `coil-core:3.1.0` under Apache-2.0 and uses the same native fetcher and cache. Coil memory, disk, network caches, and service discovery are disabled in the probe. The measurement separates the wrapper overhead from the Android decoder. The manifest gate checks every ARM64 release artifact for size and INTERNET permission. Model-inclusive APK feasibility remains open.
+
+## Offline model feasibility
+
+- Bundled ML Kit OCR, labeling and face detection can run against local input, but Google's terms disclose performance and usage metrics. The artifact POMs refer to the ML Kit Terms of Service, and the label and face POMs include Google Data Transport. The app does not adopt these SDKs. Google documents approximate increases of 4 MB per OCR script per architecture, 5.7 MB for labeling and 6.9 MB for face detection. Face detection also leaves the identity-embedding requirement open. [ML Kit terms](https://developers.google.com/ml-kit/terms) · [OCR](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [Labels](https://developers.google.com/ml-kit/vision/image-labeling/android) · [Faces](https://developers.google.com/ml-kit/vision/face-detection/android)
+- Tesseract 5.5.0 and Apache-2.0 `tessdata_fast` 4.1.0 English weights are an offline OCR candidate. The pinned model is 4,113,088 bytes. The Linux probe checks six synthetic lines and reports exact matches, edit distance, wall time including process startup, and child peak RSS. Rotated, blurred, low-contrast samples drove the observed errors. A single English model cannot stand in for multilingual OCR. Android JNI size, clean-install airplane-mode tests, OCR accuracy on a representative corpus and Android timing are open. [Tesseract model and license](https://github.com/tesseract-ocr/tessdata_fast/tree/65727574dfcd264acbb0c3e07860e4e9e9b22185)
+- OpenCV Zoo's INT8 YuNet detector (100,416 bytes, MIT), SFace embedding model (9,896,933 bytes, Apache-2.0), and MobileNetV2 label model (3,655,033 bytes, Apache-2.0) are candidate weights. The OpenCV 4.12.0 Android AAR has 24,757,992 bytes of uncompressed ARM64 JNI libraries and 9,746,373 bytes of those same entries compressed. The JNI footprint makes the general-purpose runtime a poor fit for default APK packaging. A reduced-operator runtime, smaller embedding model, or shared LiteRT runtime may be viable after measurement. Model accuracy, label coverage, face grouping, pet and semantic benchmarks, multilingual OCR, and offline geography remain open. No model is selected for production. [Zoo models at the evaluated revision](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models) · [OpenCV Android AAR](https://repo.maven.apache.org/maven2/org/opencv/opencv/4.12.0/)
+
+To repeat the host OCR probe, use Python with Pillow, Tesseract 5.5.0 and DejaVu Sans. Run the following from the repository root.
+
+```bash
+mkdir -p /tmp/luma-p0-models
+curl -fL https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata \
+  -o /tmp/luma-p0-models/eng.traineddata
+tools/p0-ocr-probe.py /tmp/luma-p0-models/eng.traineddata /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+## Physical runs pending
+
+The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Install locally signed release probes on a dedicated handset. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
+
+```bash
+./gradlew :app:assembleRelease
+tools/check-apks.sh
+tools/p0-fixtures.py /tmp/luma-p0-fixtures
+# Import the JPEGs into Pictures/LumaPhase0 on the physical device and wait for MediaStore indexing.
+ANDROID_SERIAL="$serial" tools/p0-device-probe.sh native /tmp/luma-p0-native
+ANDROID_SERIAL="$serial" tools/p0-device-probe.sh coil /tmp/luma-p0-coil
+```
+
+Record device model, SDK, build fingerprint, APK hash and Git SHA for each run. Alternate native and Coil on the same low, mid and flagship ARM64 devices with the same fixture order and thermal state. Repeat cold and warm conditions and distinguish the platform's existing thumbnails from first decoding. Compare the median and P95 batch and startup timings, PSS/native/graphics peaks, CPU seconds, idle CPU over 60 seconds, and power where hardware counters support it. Use 60 Hz and 120 Hz where available. Exercise API 29 compatibility, API 34+ selected membership and revocation while a decode is active, and Activity stop/restart under trim and battery saver. Check that originals and permission-denied fixtures remain untouched.
+
+The 500/5K/15K/30K/40K library, grid and viewer jank, indexing, search, video and export measurements need the corresponding product workloads. Those tests remain defined in PERFORMANCE.md. This probe bounds a single run to 100 fixture thumbnails.
+
+## Review boundary
+
+Self-review covers the changes against `main`. Physical performance, Android model feasibility and architect approval remain open. Retain the draft and hold the merge decision for the technical architect.

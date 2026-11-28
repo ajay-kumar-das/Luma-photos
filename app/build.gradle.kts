@@ -3,21 +3,65 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
 android {
     namespace = "com.luma.photos"
-    compileSdk = 35
+    compileSdk = 36
+    buildToolsVersion = "35.0.0"
+
     defaultConfig {
         applicationId = "com.luma.photos"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }
-    buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
+
+    flavorDimensions += "baseline"
+    productFlavors {
+        create("baseline") {
+            dimension = "baseline"
+        }
+        create("nativeProbe") {
+            dimension = "baseline"
+            applicationIdSuffix = ".nativeprobe"
+        }
+        create("coilProbe") {
+            dimension = "baseline"
+            applicationIdSuffix = ".coilprobe"
+        }
+    }
+    listOf("nativeProbe", "coilProbe").forEach { variant ->
+        sourceSets.named(variant) {
+            java.srcDir("src/probe/kotlin")
+            manifest.srcFile("src/probe/AndroidManifest.xml")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
     buildFeatures { compose = true }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
 }
+
 kotlin { jvmToolchain(17) }
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
@@ -26,4 +70,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
+    implementation(libs.coroutines.android)
+    "coilProbeImplementation"(libs.coil.core)
 }

@@ -1,95 +1,171 @@
 package com.luma.photos.engine
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
 import com.luma.photos.core.DeviceTier
 import com.luma.photos.core.Pressure
 import com.luma.photos.core.ResourceSnapshot
 
-/** Main-thread owned, explicitly registered by composition root. No polling. */
-class AndroidResourceMonitor(context: Context, private val onChanged: (ResourceSnapshot) -> Unit) :
-    ComponentCallbacks2, AutoCloseable {
+private const val LOW_MEMORY_CLASS_MIB = 192
+private const val HIGH_MEMORY_CLASS_MIB = 384
+
+/** Registers passive signals for an explicitly owned session. All calls are on the main thread. */
+class AndroidResourceMonitor(
+    context: Context,
+    private val onChanged: (ResourceSnapshot) -> Unit,
+) : ComponentCallbacks2, AutoCloseable {
     private val app = context.applicationContext
     private val activity = app.getSystemService(ActivityManager::class.java)
     private val power = app.getSystemService(PowerManager::class.java)
-    private val tier = when {
-        activity.isLowRamDevice || activity.memoryClass < 192 -> DeviceTier.LOW
-        activity.memoryClass >= 384 -> DeviceTier.HIGH
-        else -> DeviceTier.STANDARD
-    }
-    private var pressure = Pressure.NORMAL
-    private var busy = false
-    private var visible = false
-    private var started = false
-    private val thermalListener = PowerManager.OnThermalStatusChangedListener { publish() }
-    private val receiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: android.content.Intent) { publish() }
-    }
-    fun start() {
-        if (started) return
-        app.registerComponentCallbacks(this)
-        try {
-            power.addThermalStatusListener(app.mainExecutor, thermalListener)
-            try {
-                val filter = android.content.IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                else app.registerReceiver(receiver, filter)
-            } catch (e: RuntimeException) {
-                power.removeThermalStatusListener(thermalListener)
-                throw e
-            }
-        } catch (e: RuntimeException) {
-            app.unregisterComponentCallbacks(this)
-            throw e
+    private val tier =
+        when {
+            activity.isLowRamDevice || activity.memoryClass < LOW_MEMORY_CLASS_MIB -> DeviceTier.LOW
+            activity.memoryClass >= HIGH_MEMORY_CLASS_MIB -> DeviceTier.HIGH
+            else -> DeviceTier.STANDARD
         }
+    private val signals = MemorySignals()
+    private var busy = false
+    private var started = false
+    private var lastPublished: ResourceSnapshot? = null
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { publish() }
+    private val receiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                publish()
+            }
+        }
+
+    fun start() {
+        checkMainThread()
+        if (started) return
+        registerCallbacks()
         started = true
+        var published = false
+        try {
+            publish()
+            published = true
+        } finally {
+            if (!published) close()
+        }
+    }
+
+    private fun registerCallbacks() {
+        app.registerComponentCallbacks(this)
+        var registered = false
+        try {
+            registerPowerCallbacks()
+            registered = true
+        } finally {
+            if (!registered) app.unregisterComponentCallbacks(this)
+        }
+    }
+
+    private fun registerPowerCallbacks() {
+        power.addThermalStatusListener(app.mainExecutor, thermalListener)
+        var registered = false
+        try {
+            registerPowerReceiver()
+            registered = true
+        } finally {
+            if (!registered) power.removeThermalStatusListener(thermalListener)
+        }
+    }
+
+    private fun registerPowerReceiver() {
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            app.registerReceiver(receiver, filter)
+        }
+    }
+
+    fun setForegroundBusy(value: Boolean) {
+        checkMainThread()
+        busy = value
         publish()
     }
-    fun setForegroundBusy(value: Boolean) { busy = value; publish() }
-    /** Call from the application visibility lifecycle, not each grid cell. */
+
+    /** Composition root forwards visibility transitions for its workload. */
     fun setVisible(value: Boolean) {
-        visible = value
-        if (value) {
+        checkMainThread()
+        if (value && !signals.visible) {
             val info = ActivityManager.MemoryInfo()
             activity.getMemoryInfo(info)
-            pressure = if (info.lowMemory) Pressure.CRITICAL else Pressure.NORMAL
+            signals.enterForeground(info.lowMemory)
+        } else if (!value) {
+            signals.hide()
+            busy = false
         }
         publish()
     }
+
     override fun onTrimMemory(level: Int) {
-        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            visible = false
-            publish()
-            return
-        }
-        val next = when {
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> Pressure.CRITICAL
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> Pressure.CRITICAL
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> Pressure.ELEVATED
-            else -> pressure
-        }
-        if (next.ordinal > pressure.ordinal) pressure = next
+        if (!started) return
+        signals.trim(level)
+        if (!signals.visible) busy = false
         publish()
     }
-    override fun onLowMemory() { pressure = Pressure.CRITICAL; publish() }
+
+    @Deprecated("Legacy low-memory callback is still supported on older devices.")
+    override fun onLowMemory() {
+        if (!started) return
+        signals.lowMemory()
+        publish()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
     private fun publish() {
         if (!started) return
-        val thermal = when {
-            power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> Pressure.CRITICAL
-            power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
-            else -> Pressure.NORMAL
-        }
-        onChanged(ResourceSnapshot(tier, maxOf(pressure, thermal), power.isPowerSaveMode, busy && visible, false, visible))
+        val thermal =
+            when {
+                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> Pressure.CRITICAL
+                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
+                else -> Pressure.NORMAL
+            }
+        val snapshot =
+            ResourceSnapshot(
+                tier = tier,
+                pressure = maxOf(signals.pressure, thermal),
+                batterySaver = power.isPowerSaveMode,
+                foregroundBusy = busy && signals.visible,
+                heavySessionActive = false,
+                visible = signals.visible,
+            )
+        if (snapshot == lastPublished) return
+        lastPublished = snapshot
+        onChanged(snapshot)
     }
+
     override fun close() {
+        checkMainThread()
         if (!started) return
         started = false
-        app.unregisterComponentCallbacks(this)
-        try { power.removeThermalStatusListener(thermalListener) } finally { app.unregisterReceiver(receiver) }
+        lastPublished = null
+        busy = false
+        signals.hide()
+        try {
+            app.unregisterComponentCallbacks(this)
+        } finally {
+            try {
+                power.removeThermalStatusListener(thermalListener)
+            } finally {
+                app.unregisterReceiver(receiver)
+            }
+        }
     }
 }
+
+private fun checkMainThread() = check(Looper.myLooper() == Looper.getMainLooper())
