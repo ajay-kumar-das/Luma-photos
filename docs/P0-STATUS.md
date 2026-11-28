@@ -12,21 +12,21 @@ PR #7 is the Phase 0 review branch. The review boundary remains in effect. Phase
 
 ## Verification evidence
 
-The local suite recorded 35 core tests and 14 engine tests in each of debug and release, for 63 executions with zero failures. Core Kover line coverage was 106 of 107 lines, or 99.07%. Android release lint ran in app, data, engine and feature and reported zero errors. Nonfatal advisories remain for newer dependency versions, optional ChromeOS ABI support, and the placeholder shell's launcher icon. The architecture regression confirmed rejection of the injected edge.
+The local suite recorded 35 core tests and 14 engine tests in each of debug and release, for 63 executions with zero failures. Core Kover line coverage was 106 of 107 lines, or 99.07%. Android release lint ran in app, data, engine and feature and reported zero errors. Nonfatal advisories remain for newer dependency versions, optional ChromeOS ABI support, and the placeholder shell's launcher icon. The architecture regression confirmed rejection of the injected edge. [First green push run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139402700) · [First green PR run](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139408097)
 
 The first hosted follow-up failed because `sdkmanager` was outside PATH. CI now uses the declared SDK root and installs the two packages only when needed. The next run exposed a ktlint parameter layout finding, which was formatted and rechecked locally. [Hosted SDK failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139015723) · [Hosted format failure](https://github.com/ajay-kumar-das/Luma-photos/actions/runs/46139246062)
 
 ## Release artifacts
 
-The minified, resource-shrunk baseline contains the Compose shell. The native and Coil probes reach the monitor, access policy, cache and native decoder from launchable activities, so their sizes capture code retained by R8. The Coil probe adds `coil-core:3.1.0` under Apache-2.0 and uses the same native fetcher and cache. Coil memory, disk, network caches, and service discovery are disabled in the probe. The comparison holds the platform decoder and cache constant. The Coil path adds request dispatch and a publication authorization check. The license travels with the probe. Android 12+ backup and transfer rules exclude app data in addition to the legacy backup flag. The manifest gate checks every ARM64 release artifact for size and INTERNET permission. Model-inclusive APK feasibility remains open.
+The minified, resource-shrunk baseline contains the Compose shell. The native and Coil probes reach the monitor, access policy, cache and native decoder from launchable activities, so their sizes capture code retained by R8. The Coil probe adds `coil-core:3.1.0` under Apache-2.0 and uses the same native fetcher and cache. Coil memory, disk, network caches, and service discovery are disabled in the probe. The comparison holds the platform decoder and cache constant. The Coil path adds request dispatch and a publication authorization check. The license travels with the probe. Android 12+ backup and transfer rules exclude app data. Legacy backup is explicitly disabled by both manifest flags. The manifest gate checks every ARM64 release artifact for size and INTERNET permission. Model-inclusive APK feasibility remains open.
 
-The first local ARM64 R8 builds measured the following unsigned APKs, before the backup-rule and license additions. The R8 maps show the monitor, cancellation bridge, thumbnail session and Android adapter in both probes, and the Coil loader in the Coil probe. All three APKs passed manifest and ZIP-alignment checks.
+The ARM64 R8 builds at `51305d6cbfc8c6e924f18b98747b554b96c2bf50` measured the following unsigned APKs. This measurement includes Android 12+ backup rules and the Coil license. The follow-up also disables legacy full backups explicitly. The R8 maps show the monitor, cancellation bridge, thumbnail session and Android adapter in both probes, and the Coil loader in the Coil probe. All three APKs passed manifest and ZIP-alignment checks.
 
 | ARM64 build | Bytes |
 | --- | ---: |
-| Compose baseline | 1,058,913 |
-| Native thumbnail probe | 1,108,177 |
-| Coil thumbnail probe | 1,273,528 |
+| Compose baseline | 1,059,689 |
+| Native thumbnail probe | 1,108,597 |
+| Coil thumbnail probe | 1,278,032 |
 
 The [PR #7 report](https://github.com/ajay-kumar-das/Luma-photos/pull/7) carries the measurements and CI links for the exact review revision.
 
