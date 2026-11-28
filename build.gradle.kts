@@ -21,8 +21,8 @@ tasks.register("verifyArchitecture") {
             val allowed = allowedProjectDependencies.getValue(module.path)
             module.configurations.forEach { configuration ->
                 configuration.dependencies.withType(org.gradle.api.artifacts.ProjectDependency::class.java).forEach { dependency ->
-                    check(dependency.dependencyProject.path in allowed) {
-                        "Forbidden dependency: ${module.path} -> ${dependency.dependencyProject.path}"
+                    check(dependency.path == module.path || dependency.path in allowed) {
+                        "Forbidden dependency: ${module.path} -> ${dependency.path}"
                     }
                 }
             }
