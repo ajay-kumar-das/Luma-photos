@@ -16,6 +16,7 @@ import com.luma.photos.core.ResourceLimits
 import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
@@ -24,7 +25,7 @@ private const val MAX_THUMBNAIL_PIXELS = 512L * 512
 /** Owns one active thumbnail session. Share it across consumers of the same access policy. */
 class NativeThumbnailProvider(
     private val resolver: ContentResolver,
-    access: MediaAccessPolicy,
+    private val access: MediaAccessPolicy,
     initialScope: AccessScope,
     initialLimits: ResourceLimits,
 ) : ThumbnailProvider<Bitmap>, AutoCloseable {
@@ -60,7 +61,20 @@ class NativeThumbnailProvider(
             decoder.run(
                 cancel = signal::cancel,
                 discard = { result: Outcome<Bitmap> -> if (result is Outcome.Ok) result.value.recycle() },
-            ) { decode(request, signal) }
+            ) {
+                val authorization = runBlocking {
+                    if (access.scope() != request.scope) {
+                        Outcome.Error(Failure.STALE)
+                    } else {
+                        access.authorize(request.ref, request.scope)
+                    }
+                }
+                when {
+                    authorization is Outcome.Error -> authorization
+                    signal.isCanceled -> Outcome.Error(Failure.RETRYABLE)
+                    else -> decode(request, signal)
+                }
+            }
         if (result is Outcome.Error) coroutineContext.ensureActive()
         return result ?: Outcome.Error(Failure.RETRYABLE)
     }
