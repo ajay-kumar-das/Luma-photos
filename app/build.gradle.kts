@@ -1,8 +1,24 @@
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.HexFormat
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val aiProbes =
+    mapOf(
+        "aiRuntime" to emptyList(),
+        "aiOcr" to listOf("ocr"),
+        "aiDetection" to listOf("detection"),
+        "aiEmbedding" to listOf("embedding"),
+        "aiLabels" to listOf("labels"),
+        "aiCombined" to listOf("ocr", "detection", "embedding", "labels"),
+    )
+val aiEmulator = providers.gradleProperty("aiEmulator").map(String::toBoolean).getOrElse(false)
 
 android {
     namespace = "com.luma.photos"
@@ -43,6 +59,22 @@ android {
         }
     }
 
+    aiProbes.forEach { (variant, modelSets) ->
+        productFlavors.create(variant) {
+            dimension = "baseline"
+            applicationIdSuffix = "." + variant.lowercase()
+            proguardFile("ai-probe-r8.pro")
+            resValue("string", "luma_ai_models", modelSets.joinToString(","))
+        }
+        sourceSets.named(variant) {
+            java.srcDir("src/aiProbe/kotlin")
+            manifest.srcFile("src/aiProbe/AndroidManifest.xml")
+            assets.srcDir("src/aiProbe/assets")
+            modelSets.forEach { assets.srcDir("src/aiProbe/model-sets/$it") }
+        }
+    }
+    packaging.jniLibs.useLegacyPackaging = true
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -54,7 +86,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
+            include(if (aiEmulator) "x86_64" else "arm64-v8a")
             isUniversalApk = false
         }
     }
@@ -77,5 +109,20 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
     "coilProbeImplementation"(libs.coil.core)
+    aiProbes.keys.forEach { add("${it}Implementation", libs.onnx.android) }
     testImplementation(libs.junit)
+}
+
+tasks.register("verifyAiRuntime") {
+    doLast {
+        val runtime = configurations.detachedConfiguration(dependencies.create(libs.onnx.android.get()))
+        runtime.isTransitive = false
+        val artifact = runtime.singleFile
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(artifact.inputStream(), sha256).use { it.transferTo(OutputStream.nullOutputStream()) }
+        val actual = HexFormat.of().formatHex(sha256.digest())
+        check(actual == "82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827") {
+            "Unexpected Microsoft ONNX Runtime Android AAR checksum: $actual"
+        }
+    }
 }

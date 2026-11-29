@@ -1,0 +1,21 @@
+ONNX Runtime 1.23.2 (Microsoft and contributors), MIT
+https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/
+License and ThirdPartyNotices from Microsoft's version-matched onnxruntime==1.23.2 distribution.
+
+PP-OCRv6 tiny recognition ONNX (PaddlePaddle), Apache-2.0
+https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_rec_onnx/tree/2612ab37152ae0a677521bae4e1e3d4fb4cf7c30
+The label file follows inference.yml in upstream order. The adapter appends the space token.
+
+YuNet 2023mar INT8 (Shiqi Yu and contributors), MIT
+SFace 2021dec INT8 (OpenCV Zoo and upstream authors), Apache-2.0
+MobileNetV2 2022apr INT8 (OpenCV Zoo and upstream authors), Apache-2.0
+https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
+The ImageNet label file is extracted from the pinned MobileNet adapter.
+
+Fixtures contain no user media. Rendered text is synthetic. Portrait A is NASA's public
+domain Eileen Collins photograph (scikit-image 0.25.2). Portrait B is the public domain
+US Navy Grace Hopper photograph distributed with Matplotlib 3.10.8. Face crops and
+mirrors are derived from those portraits. Chelsea is CC0 by Stefan van der Walt.
+Coffee is CC0 by Rachel Michetti. Rocket is SpaceX's public domain Falcon 9 photo.
+https://scikit-image.org/docs/0.25.x/api/skimage.data.html
+https://github.com/matplotlib/matplotlib/tree/v3.10.8/lib/matplotlib/mpl-data/sample_data

@@ -21,14 +21,21 @@ jobs:
           fi
       - name: Verify source, Android variants, and core line coverage
         run: |
-          ./gradlew --continue verifyArchitecture detekt ktlintCheck test \
+          ./gradlew --continue verifyArchitecture :app:verifyAiRuntime detekt ktlintCheck test \
             :core:koverXmlReport :core:koverVerify \
             :app:lintBaselineRelease :app:lintNativeProbeRelease :app:lintCoilProbeRelease \
+            :app:lintAiRuntimeRelease :app:lintAiOcrRelease :app:lintAiDetectionRelease \
+            :app:lintAiEmbeddingRelease :app:lintAiLabelsRelease :app:lintAiCombinedRelease \
             :data:lintRelease :engine:lintRelease :feature:lintRelease :app:assembleRelease
       - name: Regress forbidden architecture edge
         run: tools/check-architecture.sh
       - name: Test Phase 0 tooling
         run: python3 -m unittest discover -s tools -p 'test_p0_*.py' -v
+      - name: Corroborate bundled model outputs on Linux CPU
+        run: |
+          python3 -m venv "$RUNNER_TEMP/luma-ai-host"
+          "$RUNNER_TEMP/luma-ai-host/bin/pip" install 'onnxruntime==1.23.2' 'numpy==2.5.5' 'pillow==12.1.1'
+          "$RUNNER_TEMP/luma-ai-host/bin/python" tools/p0-ai-host.py | tee "$RUNNER_TEMP/luma-host-ai.json"
       - name: Verify release APKs and permissions
         run: |
           set -o pipefail
@@ -40,6 +47,7 @@ jobs:
           path: |
             **/build/test-results/**/TEST-*.xml
             core/build/reports/kover/
+            ${{ runner.temp }}/luma-host-ai.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -47,4 +55,48 @@ jobs:
           path: |
             app/build/outputs/apk/*/release/*.apk
             app/build/outputs/mapping/*Release/mapping.txt
+          if-no-files-found: error
+  emulator-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install SDK and build the minified emulator-only variant
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+              "platforms;android-36" "build-tools;35.0.0"
+          fi
+          ./gradlew :app:assembleAiCombinedRelease -PaiEmulator=true
+          keytool -genkeypair -keystore "$RUNNER_TEMP/luma-ai-test.jks" -storepass android \
+            -keypass android -alias android -dname "CN=Temporary Luma Emulator" -keyalg RSA -keysize 2048 -validity 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/luma-ai-test.jks" \
+            --ks-pass pass:android --out "$RUNNER_TEMP/luma-ai-signed.apk" \
+            app/build/outputs/apk/aiCombined/release/app-aiCombined-x86_64-release-unsigned.apk
+      - name: Allow runner KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-luma-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify clean-install inference in airplane mode on Android API 29
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 29
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: >-
+            bash -o pipefail -c 'python3 tools/p0_ai_emulator.py "$RUNNER_TEMP/luma-ai-signed.apk"
+            | tee "$RUNNER_TEMP/luma-android-ai.json"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-offline-ai-fixture-result
+          path: ${{ runner.temp }}/luma-android-ai.json
           if-no-files-found: error
