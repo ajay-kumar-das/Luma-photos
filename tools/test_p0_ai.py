@@ -2,9 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from struct import pack_into
+from unittest.mock import patch
 from zipfile import ZipFile
 
-from p0_ai_emulator import validate_record
+from p0_ai_emulator import PACKAGE, execute, validate_record
 from p0_ai_packaging import verify_apk, verify_elf
 
 
@@ -26,6 +27,24 @@ class AndroidMetricTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 validate_record(invalid, "test")
+
+
+    def test_rejects_an_existing_package_before_install(self):
+        def guest(*command):
+            if command == ("shell", "getprop", "ro.kernel.qemu"):
+                return "1"
+            if command == ("shell", "getprop", "ro.product.cpu.abi"):
+                return "x86_64"
+            if command == ("shell", "settings", "get", "global", "airplane_mode_on"):
+                return "1"
+            if command == ("shell", "pm", "list", "packages", PACKAGE):
+                return f"package:{PACKAGE}"
+            self.assertNotIn("install", command)
+            return ""
+
+        with patch("p0_ai_emulator.adb", side_effect=guest):
+            with self.assertRaisesRegex(ValueError, "fresh emulator"):
+                execute(Path("probe.apk"))
 
 
 class AiPackagingTests(unittest.TestCase):

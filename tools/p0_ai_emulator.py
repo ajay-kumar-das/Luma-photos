@@ -53,13 +53,13 @@ def execute(apk):
         raise ValueError("This test only changes connectivity on dedicated Android emulators")
     if adb("shell", "getprop", "ro.product.cpu.abi") != "x86_64":
         raise ValueError("The executable functional probe expects an x86_64 Android guest")
-    adb("shell", "settings", "put", "global", "airplane_mode_on", "1")
-    adb("shell", "am", "broadcast", "-a", "android.intent.action.AIRPLANE_MODE", "--ez", "state", "true")
+    adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
     adb("shell", "svc", "wifi", "disable")
     adb("shell", "svc", "data", "disable")
     if adb("shell", "settings", "get", "global", "airplane_mode_on") != "1":
         raise ValueError("Android emulator is not in airplane mode")
-    if adb("shell", "pm", "path", PACKAGE):
+    installed = adb("shell", "pm", "list", "packages", PACKAGE).splitlines()
+    if f"package:{PACKAGE}" in installed:
         raise ValueError("Use a fresh emulator without the offline probe installed")
     adb("install", str(apk))
     permissions = adb("shell", "dumpsys", "package", PACKAGE)
@@ -81,7 +81,8 @@ def execute(apk):
                     "metrics": metrics,
                 }
         time.sleep(2)
-    raise TimeoutError("Minified Android APK never reported a matching inference result")
+    evidence = adb("logcat", "-d", "-t", "40", "-v", "raw", "-s", "AndroidRuntime:E", "LumaAiProbe:I", "*:S")
+    raise TimeoutError(f"Minified Android APK never reported a matching inference result: {evidence}")
 
 
 if __name__ == "__main__":
