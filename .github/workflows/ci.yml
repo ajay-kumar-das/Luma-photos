@@ -35,7 +35,9 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/luma-ai-host"
           "$RUNNER_TEMP/luma-ai-host/bin/pip" install 'onnxruntime==1.23.2' 'numpy==2.5.5' 'pillow==12.1.1'
-          "$RUNNER_TEMP/luma-ai-host/bin/python" tools/p0-ai-host.py | tee "$RUNNER_TEMP/luma-host-ai.json"
+          mkdir -p build/reports
+          "$RUNNER_TEMP/luma-ai-host/bin/python" tools/p0-ai-host.py > build/reports/luma-host-ai.json
+          cat build/reports/luma-host-ai.json
       - name: Verify release APKs and permissions
         run: |
           set -o pipefail
@@ -47,7 +49,7 @@ jobs:
           path: |
             **/build/test-results/**/TEST-*.xml
             core/build/reports/kover/
-            ${{ runner.temp }}/luma-host-ai.json
+            build/reports/luma-host-ai.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
