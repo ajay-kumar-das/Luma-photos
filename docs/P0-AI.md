@@ -38,7 +38,7 @@ Model versions, pinned revisions, input normalization, dictionaries and model/fi
 ./gradlew :app:verifyAiRuntime :app:assembleRelease
 tools/check-apks.sh
 python3 -m unittest discover -s tools -p 'test_p0_*.py' -v
-python3 -m venv /tmp/luma-ai-host
+python3.12 -m venv /tmp/luma-ai-host
 /tmp/luma-ai-host/bin/pip install 'onnxruntime==1.23.2' 'numpy==2.5.5' 'pillow==12.1.1'
 /tmp/luma-ai-host/bin/python tools/p0-ai-host.py
 ```
