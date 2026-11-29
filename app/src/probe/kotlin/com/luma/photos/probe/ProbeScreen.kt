@@ -48,7 +48,7 @@ internal fun probeAccessActions(
             probeAction("Allow photo access", !requestingAccess, requestAccess)
             probeAction("Open Settings", !requestingAccess, openSettings)
         }
-        AccessKind.SELECTED -> probeAction("Change selected photos", !requestingAccess, requestAccess)
+        AccessKind.SELECTED -> probeAction("Allow full photo access", !requestingAccess, requestAccess)
         AccessKind.FULL -> Unit
     }
 }

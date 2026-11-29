@@ -1,5 +1,7 @@
 package com.luma.photos.engine
 
+import com.luma.photos.core.Failure
+import com.luma.photos.core.Outcome
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -13,8 +15,69 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class BoundedDecodeTest {
+    @Test
+    fun revocationBetweenQueueAdmissionAndExecutionPreventsNativeRead() =
+        runBlocking {
+            DecodeExecutor(1).use { executor ->
+                val occupied = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val allowed = AtomicBoolean(true)
+                executor.execute {
+                    occupied.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                try {
+                    assertTrue(occupied.await(5, TimeUnit.SECONDS))
+                    val decoder = BoundedDecode(executor, 1)
+                    val queued =
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            decoder.run({}, {}) {
+                                guardedNativeDecode<String>(
+                                    authorize = {
+                                        if (allowed.get()) Outcome.Ok(Unit) else Outcome.Error(Failure.DENIED)
+                                    },
+                                    decode = { error("Revoked item reached native decode") },
+                                )
+                            }
+                        }
+                    allowed.set(false)
+                    release.countDown()
+                    assertEquals(Outcome.Error(Failure.DENIED), withTimeout(5000) { queued.await() })
+                    assertEquals("slot returned", decoder.run({}, {}) { "slot returned" })
+                } finally {
+                    release.countDown()
+                }
+            }
+        }
+
+    @Test
+    fun rejectedSubmissionReturnsPermitBeforeTheCallerRetries() =
+        runBlocking {
+            DecodeExecutor(1).use { executor ->
+                val occupied = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val queuedStarted = CountDownLatch(1)
+                executor.execute {
+                    occupied.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                try {
+                    assertTrue(occupied.await(5, TimeUnit.SECONDS))
+                    executor.execute { queuedStarted.countDown() }
+                    val decoder = BoundedDecode(executor, 1)
+                    assertNull(decoder.run({}, {}) { "rejected" })
+                    release.countDown()
+                    assertTrue(queuedStarted.await(5, TimeUnit.SECONDS))
+                    assertEquals("accepted", withTimeout(5000) { decoder.run({}, {}) { "accepted" } })
+                } finally {
+                    release.countDown()
+                }
+            }
+        }
+
     @Test fun cancelledWorkerRetainsPermitUntilExit() =
         runBlocking {
             val executor = DecodeExecutor(1)

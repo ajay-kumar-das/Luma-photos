@@ -10,7 +10,6 @@ import android.util.Size
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
-import com.luma.photos.core.MediaAccessPolicy
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ResourceLimits
 import com.luma.photos.core.ThumbnailProvider
@@ -24,7 +23,7 @@ private const val MAX_THUMBNAIL_PIXELS = 512L * 512
 /** Owns one active thumbnail session. Share it across consumers of the same access policy. */
 class NativeThumbnailProvider(
     private val resolver: ContentResolver,
-    private val access: MediaAccessPolicy,
+    private val access: NativeMediaAccessPolicy,
     initialScope: AccessScope,
     initialLimits: ResourceLimits,
 ) : ThumbnailProvider<Bitmap>, AutoCloseable {
@@ -55,8 +54,6 @@ class NativeThumbnailProvider(
         }
 
     private suspend fun loadBitmap(request: ThumbnailRequest): Outcome<Bitmap> {
-        val authorization = authorizeDecode(request)
-        if (authorization is Outcome.Error) return authorization
         coroutineContext.ensureActive()
         val signal = CancellationSignal()
         val result =
@@ -64,20 +61,16 @@ class NativeThumbnailProvider(
                 cancel = signal::cancel,
                 discard = { result: Outcome<Bitmap> -> if (result is Outcome.Ok) result.value.recycle() },
             ) {
-                if (signal.isCanceled) Outcome.Error(Failure.RETRYABLE) else decode(request, signal)
+                guardedNativeDecode(
+                    authorize = { access.authorizeForDecode(request.ref, request.scope, signal) },
+                    decode = {
+                        signal.throwIfCanceled()
+                        decode(request, signal)
+                    },
+                )
             }
         if (result is Outcome.Error) coroutineContext.ensureActive()
         return result ?: Outcome.Error(Failure.RETRYABLE)
-    }
-
-    private suspend fun authorizeDecode(request: ThumbnailRequest): Outcome<Unit> {
-        if (access.scope() != request.scope) return Outcome.Error(Failure.STALE)
-        val authorization = access.authorize(request.ref, request.scope)
-        return when {
-            authorization is Outcome.Error -> authorization
-            access.scope() != request.scope -> Outcome.Error(Failure.STALE)
-            else -> authorization
-        }
     }
 
     private fun decode(
@@ -106,3 +99,13 @@ class NativeThumbnailProvider(
         executor.close()
     }
 }
+
+/** The guard runs inside the accepted worker, including when the executor queues the call. */
+internal fun <T> guardedNativeDecode(
+    authorize: () -> Outcome<Unit>,
+    decode: () -> Outcome<T>,
+): Outcome<T> =
+    when (val checked = authorize()) {
+        is Outcome.Error -> checked
+        is Outcome.Ok -> decode()
+    }

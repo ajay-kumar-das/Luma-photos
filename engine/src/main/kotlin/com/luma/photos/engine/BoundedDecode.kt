@@ -47,6 +47,7 @@ internal class BoundedDecode(
             }
             continuation.invokeOnCancellation { cancel() }
             var submitted = false
+            var rejected = false
             try {
                 executor.execute {
                     val result =
@@ -64,9 +65,10 @@ internal class BoundedDecode(
                 }
                 submitted = true
             } catch (_: RejectedExecutionException) {
-                continuation.resume(null)
+                rejected = true
             } finally {
                 if (!submitted) release()
             }
+            if (rejected) continuation.resume(null)
         }
 }

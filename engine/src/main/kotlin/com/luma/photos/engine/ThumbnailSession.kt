@@ -84,11 +84,15 @@ internal class ThumbnailSession<Image : Any>(
         request: ThumbnailRequest,
         decode: suspend () -> Outcome<Image>,
     ): Outcome<Image> {
-        authorize(request)?.let { return it }
+        authorize(request)?.let { return reject(request, it) }
         coroutineContext.ensureActive()
         return when (val cached = getCached(request)) {
             is Outcome.Error -> cached
-            is Outcome.Ok -> cached.value?.let { Outcome.Ok(it) } ?: loadAndPublish(request, decode)
+            is Outcome.Ok ->
+                cached.value?.let { Outcome.Ok(it) } ?: when (val decoded = decode()) {
+                    is Outcome.Error -> reject(request, decoded)
+                    is Outcome.Ok -> publish(request, decoded.value)
+                }
         }
     }
 
@@ -100,22 +104,13 @@ internal class ThumbnailSession<Image : Any>(
             Outcome.Ok(cache.get(request)?.value)
         }
 
-    private suspend fun loadAndPublish(
-        request: ThumbnailRequest,
-        decode: suspend () -> Outcome<Image>,
-    ): Outcome<Image> =
-        when (val decoded = decode()) {
-            is Outcome.Error -> decoded
-            is Outcome.Ok -> publish(request, decoded.value)
-        }
-
     private suspend fun publish(
         request: ThumbnailRequest,
         image: Image,
     ): Outcome<Image> {
         var published = false
         try {
-            authorize(request)?.let { return it }
+            authorize(request)?.let { return reject(request, it) }
             val entry = CachedImage(image, weigh(image))
             return synchronized(this) {
                 coroutineContext.ensureActive()
@@ -140,5 +135,18 @@ internal class ThumbnailSession<Image : Any>(
             access.scope() != request.scope -> Outcome.Error(Failure.STALE)
             else -> null
         }
+    }
+
+    @Synchronized
+    private fun reject(
+        request: ThumbnailRequest,
+        error: Outcome.Error,
+    ): Outcome.Error {
+        if (request.scope == scope && error.reason in invalidAccess) cache.clear()
+        return error
+    }
+
+    private companion object {
+        val invalidAccess = setOf(Failure.DENIED, Failure.STALE, Failure.MISSING)
     }
 }

@@ -47,27 +47,28 @@ tools/p0-ocr-probe.py /tmp/luma-p0-models/eng.traineddata /usr/share/fonts/truet
 
 To repeat the vision smoke test, install `opencv-python-headless==4.12.0.88` and `numpy==2.2.6` in a host virtual environment. Run `tools/p0-vision-probe.py /tmp/luma-p0-models`. It gives the pinned download URL for each missing model and verifies every SHA-256 before inference.
 
-## Physical runs pending
+## Software closure and verification
 
-On a phone, open the probe and tap **Allow photo access** to display Android's permission dialog. On Android 14 or later, selecting only the test photos is sufficient. Use **Change selected photos** to update that selection, or **Open Settings** after a denial. The probe refreshes permission and starts a new batch when you return. The first handset report identified a blocked permission screen and text underneath the status bar. The probe now provides these controls and positions its content inside the safe drawing area.
+- Both release probes require an explicit run of the bundled dataset. The timed batch uses exactly 100 manifest-verified synthetic JPEGs in the probe package's own subdirectory on primary shared storage. The probe validates owner, path, name, volume, publication state, current full permission, live revision and bytes. Selected-photo access is insufficient for the benchmark. There is no shared-folder fallback.
+- The app checks live authorization in the accepted native worker, at publication and on cache hits. It checks the entire dataset again before it reports a successful batch. Timing covers the per-thumbnail policy, adapter and decoder path. Initial fixture verification and the final full-set check are outside the timed batch.
+- Installation verifies the packaged archive and checks existing published content before reuse. An interrupted import can rewrite its own pending slot on retry. Cleanup is explicit and limited to rows matching the manifest, verified content and current identity. A corrupt or foreign row remains untouched. MediaStore exposes generation counters from API 30. API 29 uses the provider version, file size, modified time and the live content digest. Provider operations are separate calls, so physical revocation and changes outside the app still need device validation.
+- CI runs all unit variants, the architecture positive and negative checks, Detekt, ktlint, release lint, the core coverage threshold and the minified release builds. Host tests cover log and archive integrity. The APK gate checks the actual ARM64 package size, 16 KiB alignment, manifest permissions, Android backup and transfer exclusions, and matching fixture assets in both probes. The baseline is checked for fixture asset absence. The [PR #7 report](https://github.com/ajay-kumar-das/Luma-photos/pull/7) records exact-commit CI, counts, coverage and measured APK bytes.
 
-If the probe finds no accessible test photos, tap **Add 100 test photos**. The probe imports the bundled synthetic JPEGs into its own subfolder under `Pictures/LumaPhase0/`, then starts the thumbnail batch. A retry reuses completed images and resumes interrupted writes. The original fixture directory remains available for externally seeded runs. Both probe variants bundle the same fixture archive. The Compose baseline is unchanged.
+## Deferred physical validation
 
-The execution environment has no attached physical Android target. The tools generate a fixed synthetic JPEG dataset and collect ARM64 startup, thumbnail batch timing, memory, frame statistics, thermal state, and Perfetto data. Use Android Build Tools 35.0.0 `apksigner sign --ks <test-keystore> --out <signed.apk> <unsigned.apk>` for each probe. Install on a dedicated handset with `adb -s <serial> install -g <signed.apk>`. Grant access to the generated images and put the device offline before launching. The probe only reads fixtures indexed in `Pictures/LumaPhase0/`.
+The owner deferred running physical benchmarks for software closure. The model-inclusive APK budget, Android model feasibility, physical permission and lifecycle behavior, and production native-versus-Coil decision remain open. The [device validation issue](https://github.com/ajay-kumar-das/Luma-photos/issues/8) retains the original acceptance thresholds and device/workload matrix.
+
+Use a dedicated ARM64 handset or test profile with Android SDK build tools 35.0.0, adb, and Python 3.11 or newer when that issue resumes. Sign each probe with a test key, install it, grant full photo access, and tap **Add or verify bundled test photos** inside that probe. The two probes use separate app-owned fixture directories. Use **Run bundled 100-photo benchmark** for a manual check or run the host harness offline. Use the exact signed APK installed on the device and an output directory that does not yet exist.
 
 ```bash
 ./gradlew :app:assembleRelease
 tools/check-apks.sh
-tools/p0-fixtures.py /tmp/luma-p0-fixtures
-# Import the JPEGs into Pictures/LumaPhase0 on the physical device and wait for MediaStore indexing.
-ANDROID_SERIAL="$serial" tools/p0-device-probe.sh native /tmp/luma-p0-native
-ANDROID_SERIAL="$serial" tools/p0-device-probe.sh coil /tmp/luma-p0-coil
+ANDROID_SERIAL="$serial" tools/p0-device-probe.sh native /path/to/signed-native.apk /tmp/luma-p0-native
+ANDROID_SERIAL="$serial" tools/p0-device-probe.sh coil /path/to/signed-coil.apk /tmp/luma-p0-coil
 ```
 
-Record device model, SDK, build fingerprint, APK hash and Git SHA for each run. Alternate native and Coil on the same low, mid and flagship ARM64 devices with the same fixture order and thermal state. Repeat cold and warm conditions and distinguish the platform's existing thumbnails from first decoding. Compare the median and P95 batch and startup timings, PSS/native/graphics peaks, CPU seconds, idle CPU over 60 seconds, and power where hardware counters support it. Use 60 Hz and 120 Hz where available. Exercise API 29 compatibility, API 34+ selected membership and revocation while a decode is active, and Activity stop/restart under trim and battery saver. Check that originals and permission-denied fixtures remain untouched.
-
-The 500/5K/15K/30K/40K library, grid and viewer jank, indexing, search, video and export measurements need the corresponding product workloads. Those tests remain defined in PERFORMANCE.md. This probe bounds a single run to 100 fixture thumbnails.
+Archive the signed APK hash, build SHA, handset configuration and run directory. The harness checks that the supplied APK matches the installed APK, matches the result against the run identifier and packaged fixture manifest, and captures cold process startup, one thumbnail batch, frame stats, PSS, thermal and Perfetto data. Its metadata records the harness checkout SHA separately from the APK hash so the operator can supply the actual APK build provenance. A valid capture contains a `complete` marker. The earlier one-device result of 100 thumbnails in 1,766 ms came from a previous probe and is not comparable with the current pipeline.
 
 ## Review boundary
 
-Self-review covers the changes against `main`. Physical performance, Android model feasibility and architect approval remain open. Retain the draft and hold the merge decision for the technical architect.
+The technical architect reviews the final SHA and owns the merge decision. Phase 1 starts from merged main after that review.

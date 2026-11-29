@@ -16,7 +16,7 @@ class MemorySignalsTest {
     @Test
     fun hidingClearsVisibilityWithoutInventingPressure() {
         signals.enterForeground(false)
-        signals.trim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        signals.hide()
         assertFalse(signals.visible)
         assertEquals(Pressure.NORMAL, signals.pressure)
         val limits =
@@ -25,6 +25,14 @@ class MemorySignalsTest {
             )
         assertEquals(0L, limits.cacheBytes)
         assertTrue(limits.allowInference)
+    }
+
+    @Test
+    fun delayedUiHiddenDoesNotOverrideForegroundLifecycle() {
+        signals.enterForeground(false)
+        signals.trim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertTrue(signals.visible)
+        assertEquals(Pressure.NORMAL, signals.pressure)
     }
 
     @Test

@@ -27,6 +27,8 @@ jobs:
             :data:lintRelease :engine:lintRelease :feature:lintRelease :app:assembleRelease
       - name: Regress forbidden architecture edge
         run: tools/check-architecture.sh
+      - name: Test Phase 0 tooling
+        run: python3 -m unittest discover -s tools -p 'test_p0_*.py' -v
       - name: Verify release APKs and permissions
         run: |
           set -o pipefail

@@ -34,6 +34,7 @@ class AndroidResourceMonitor(
     private val signals = MemorySignals()
     private var busy = false
     private var started = false
+    private val registrations = ResourceRegistrations()
     private var lastPublished: ResourceSnapshot? = null
     private val thermalListener = PowerManager.OnThermalStatusChangedListener { publish() }
     private val receiver =
@@ -49,36 +50,24 @@ class AndroidResourceMonitor(
     fun start() {
         checkMainThread()
         if (started) return
-        registerCallbacks()
-        started = true
-        var published = false
-        try {
-            publish()
-            published = true
-        } finally {
-            if (!published) close()
-        }
-    }
-
-    private fun registerCallbacks() {
-        app.registerComponentCallbacks(this)
-        var registered = false
-        try {
-            registerPowerCallbacks()
-            registered = true
-        } finally {
-            if (!registered) app.unregisterComponentCallbacks(this)
-        }
-    }
-
-    private fun registerPowerCallbacks() {
-        power.addThermalStatusListener(app.mainExecutor, thermalListener)
-        var registered = false
-        try {
-            registerPowerReceiver(app, receiver)
-            registered = true
-        } finally {
-            if (!registered) power.removeThermalStatusListener(thermalListener)
+        val setup =
+            runCatching {
+                registrations.register(
+                    { app.registerComponentCallbacks(this) },
+                    { app.unregisterComponentCallbacks(this) },
+                )
+                registrations.register(
+                    { power.addThermalStatusListener(app.mainExecutor, thermalListener) },
+                    { power.removeThermalStatusListener(thermalListener) },
+                )
+                registrations.register({ registerPowerReceiver(app, receiver) }, { app.unregisterReceiver(receiver) })
+                started = true
+                publish()
+            }
+        setup.exceptionOrNull()?.let {
+            started = false
+            lastPublished = null
+            registrations.rollback(it)
         }
     }
 
@@ -120,10 +109,11 @@ class AndroidResourceMonitor(
 
     private fun publish() {
         if (!started) return
+        val thermalStatus = power.currentThermalStatus
         val thermal =
             when {
-                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> Pressure.CRITICAL
-                power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
+                thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> Pressure.CRITICAL
+                thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> Pressure.ELEVATED
                 else -> Pressure.NORMAL
             }
         val snapshot =
@@ -147,15 +137,7 @@ class AndroidResourceMonitor(
         lastPublished = null
         busy = false
         signals.hide()
-        try {
-            app.unregisterComponentCallbacks(this)
-        } finally {
-            try {
-                power.removeThermalStatusListener(thermalListener)
-            } finally {
-                app.unregisterReceiver(receiver)
-            }
-        }
+        registrations.close()
     }
 }
 

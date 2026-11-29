@@ -22,7 +22,6 @@ internal class MemorySignals {
 
     fun trim(level: Int) {
         when {
-            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> hide()
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
                 level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> lowMemory()
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> pressure = maxOf(pressure, Pressure.ELEVATED)

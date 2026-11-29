@@ -40,6 +40,9 @@ class ThumbnailSessionTest {
             assertSame(image, (session.load(request) { error("Expected cached bitmap") } as Outcome.Ok).value)
             access.allowed = false
             assertEquals(Outcome.Error(Failure.DENIED), session.load(request) { error("Access denied") })
+            access.allowed = true
+            val replacement = Image(2)
+            assertSame(replacement, (session.load(request) { Outcome.Ok(replacement) } as Outcome.Ok).value)
             session.resizeCache(0)
             session.close()
             assertTrue(discarded.isEmpty())

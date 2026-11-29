@@ -1,127 +1,148 @@
 package com.luma.photos.probe
 
-import android.content.ContentResolver
-import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
-import android.provider.MediaStore
+import android.os.CancellationSignal
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
-import com.luma.photos.core.MediaAccessPolicy
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
-import com.luma.photos.core.Revision
+import com.luma.photos.engine.NativeMediaAccessPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
-private const val PATH_COLUMN = 2
-private const val NAME_COLUMN = 3
-private const val OWNER_COLUMN = 4
+internal data class ProbeBatch(val manifestId: String, val fixtures: List<MediaRef>)
 
-internal class ProbeMediaAccess(private val context: Context) : MediaAccessPolicy {
-    private val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    private val bundledPath = bundledFixturePath(context.packageName)
-    private val expectedNames = (0 until MAX_FIXTURES).mapTo(mutableSetOf(), ::fixtureName)
+internal data class ProbeAccessSnapshot(
+    val scope: AccessScope,
+    val rows: Map<MediaId, FixtureRow> = emptyMap(),
+) {
+    fun rejects(
+        requested: AccessScope,
+        liveKind: AccessKind,
+    ): Outcome.Error? =
+        when {
+            scope != requested -> Outcome.Error(Failure.STALE)
+            scope.kind != AccessKind.FULL || liveKind != AccessKind.FULL -> Outcome.Error(Failure.DENIED)
+            else -> null
+        }
+
+    fun expected(ref: MediaRef): FixtureRow? = rows[ref.id]?.takeIf { it.ref == ref }
+
+    fun confirmRows(actual: List<FixtureRow>): Outcome<Unit> =
+        if (actual.associateBy { it.ref.id } == rows) Outcome.Ok(Unit) else Outcome.Error(Failure.STALE)
+}
+
+internal class ProbeMediaAccess(
+    private val context: Context,
+    private val store: ProbeFixtureStore,
+) : NativeMediaAccessPolicy {
     val permissions = ProbePhotoPermissions(Build.VERSION.SDK_INT)
 
     @Volatile
-    var current = AccessScope(0, AccessKind.DENIED)
-        private set
+    private var snapshot = ProbeAccessSnapshot(AccessScope(0, AccessKind.DENIED))
 
+    val current get() = snapshot.scope
+
+    // The activity owns scope and batch mutations on main. Workers only read the immutable snapshot.
     fun refresh(visible: Boolean): AccessScope {
-        current = AccessScope(current.epoch + 1, if (visible) permission() else AccessKind.DENIED)
-        return current
+        val scope = AccessScope(current.epoch + 1, if (visible) permission() else AccessKind.DENIED)
+        snapshot = ProbeAccessSnapshot(scope)
+        return scope
     }
 
-    private fun permission(): AccessKind = permissions.scope(::granted)
-
-    private fun granted(permission: String): Boolean {
-        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun permission(): AccessKind =
+        permissions.scope { permission ->
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
 
     override suspend fun scope() = current
+
+    suspend fun prepare(scope: AccessScope): Outcome<ProbeBatch> {
+        val checked = snapshot.rejects(scope, permission()) ?: withContext(Dispatchers.IO) { readBatch() }
+        return when (val confirmed = snapshot.rejects(scope, permission()) ?: checked) {
+            is Outcome.Error -> confirmed
+            is Outcome.Ok -> {
+                val (manifest, rows) = confirmed.value
+                snapshot = ProbeAccessSnapshot(scope, rows.associateBy { it.ref.id })
+                Outcome.Ok(ProbeBatch(manifest.id, rows.map { it.ref }))
+            }
+        }
+    }
+
+    suspend fun confirm(scope: AccessScope): Outcome<Unit> {
+        val expected = snapshot
+        val checked = expected.rejects(scope, permission()) ?: withContext(Dispatchers.IO) { readBatch() }
+        return snapshot.rejects(scope, permission()) ?: when (checked) {
+            is Outcome.Error -> checked
+            is Outcome.Ok -> expected.confirmRows(checked.value.second)
+        }
+    }
+
+    private suspend fun readBatch(): Outcome<Pair<ProbeFixtureManifest, List<FixtureRow>>> =
+        fixtureAccessResult {
+            val manifest = store.manifest
+            val rows = manifest.fullBatch(store.rows(), store.owner, store.path)
+            if (rows == null) {
+                Outcome.Error(Failure.MISSING)
+            } else {
+                val job = currentCoroutineContext()
+                val verified =
+                    rows.all { row ->
+                        job.ensureActive()
+                        store.matchesContent(row, manifest.entries.getValue(row.name), checkActive = job::ensureActive)
+                    }
+                if (verified) Outcome.Ok(manifest to rows) else Outcome.Error(Failure.CORRUPT)
+            }
+        }
 
     override suspend fun authorize(
         ref: MediaRef,
         scope: AccessScope,
     ): Outcome<Unit> =
         withContext(Dispatchers.IO) {
-            when {
-                scope != current || ref.id.volume != MediaStore.VOLUME_EXTERNAL_PRIMARY -> Outcome.Error(Failure.STALE)
-                scope.kind != permission() || scope.kind == AccessKind.DENIED -> Outcome.Error(Failure.DENIED)
-                else -> checkFixture(ref)
-            }
+            val job = currentCoroutineContext()
+            authorizeLive(ref, scope, null, job::ensureActive)
         }
 
-    private fun checkFixture(ref: MediaRef): Outcome<Unit> =
-        try {
-            val uri = ContentUris.withAppendedId(collection, ref.id.rowId)
-            val matches =
-                context.contentResolver.query(
-                    uri,
-                    arrayOf(
-                        MediaStore.Images.Media.SIZE,
-                        MediaStore.Images.Media.DATE_MODIFIED,
-                        MediaStore.Images.Media.RELATIVE_PATH,
-                        MediaStore.Images.Media.DISPLAY_NAME,
-                        MediaStore.Images.Media.OWNER_PACKAGE_NAME,
-                    ),
-                    null,
-                    null,
-                ).use { cursor ->
-                    cursor != null && cursor.moveToFirst() &&
-                        cursor.getString(PATH_COLUMN) == bundledPath &&
-                        cursor.getString(NAME_COLUMN) in expectedNames &&
-                        cursor.getString(OWNER_COLUMN) == context.packageName &&
-                        cursor.getLong(0) == ref.revision.bytes && cursor.getLong(1) == ref.revision.modifiedSeconds
-                }
-            if (matches) Outcome.Ok(Unit) else Outcome.Error(Failure.STALE)
-        } catch (_: SecurityException) {
-            Outcome.Error(Failure.DENIED)
-        }
+    override fun authorizeForDecode(
+        ref: MediaRef,
+        scope: AccessScope,
+        signal: CancellationSignal,
+    ): Outcome<Unit> = authorizeLive(ref, scope, signal, signal::throwIfCanceled)
 
-    suspend fun fixtures(): List<MediaRef> =
-        withContext(Dispatchers.IO) {
-            try {
-                readFixtures(bundledPath).takeIf { it.size == MAX_FIXTURES }.orEmpty()
-            } catch (_: SecurityException) {
-                emptyList()
+    private fun authorizeLive(
+        ref: MediaRef,
+        scope: AccessScope,
+        signal: CancellationSignal?,
+        checkActive: () -> Unit,
+    ): Outcome<Unit> =
+        fixtureAccessResult {
+            checkActive()
+            snapshot.rejects(scope, permission())?.let { return it }
+            val expected = snapshot.expected(ref) ?: return Outcome.Error(Failure.STALE)
+            val row = store.row(ref.id, signal = signal)
+            val spec = store.manifest.entries.getValue(expected.name)
+            if (row != expected || !store.matchesContent(expected, spec, signal, checkActive)) {
+                return Outcome.Error(Failure.STALE)
             }
-        }
-
-    private fun readFixtures(path: String): List<MediaRef> =
-        context.contentResolver.query(
-            collection,
-            arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.SIZE,
-                MediaStore.Images.Media.DATE_MODIFIED,
-                MediaStore.Images.Media.DISPLAY_NAME,
-            ),
-            Bundle().apply {
-                putString(
-                    ContentResolver.QUERY_ARG_SQL_SELECTION,
-                    "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND " +
-                        "${MediaStore.Images.Media.OWNER_PACKAGE_NAME} = ?",
-                )
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path, context.packageName))
-                putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DISPLAY_NAME))
-                putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_ASCENDING)
-            },
-            null,
-        ).use { cursor ->
-            buildList {
-                val names = mutableSetOf<String>()
-                while (cursor?.moveToNext() == true) {
-                    val name = cursor.getString(NAME_COLUMN)
-                    if (name !in expectedNames || !names.add(name)) return emptyList()
-                    val id = MediaId(MediaStore.VOLUME_EXTERNAL_PRIMARY, cursor.getLong(0))
-                    add(MediaRef(id, Revision("fixture", null, cursor.getLong(2), cursor.getLong(1))))
-                }
-            }
+            checkActive()
+            if (store.row(ref.id, signal = signal) != expected) return Outcome.Error(Failure.STALE)
+            snapshot.rejects(scope, permission()) ?: Outcome.Ok(Unit)
         }
 }
+
+private inline fun <T> fixtureAccessResult(check: () -> Outcome<T>): Outcome<T> =
+    try {
+        check()
+    } catch (_: SecurityException) {
+        Outcome.Error(Failure.DENIED)
+    } catch (_: IOException) {
+        Outcome.Error(Failure.RETRYABLE)
+    }

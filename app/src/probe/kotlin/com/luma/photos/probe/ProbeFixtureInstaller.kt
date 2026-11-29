@@ -1,123 +1,90 @@
 package com.luma.photos.probe
 
-import android.content.ContentResolver
-import android.content.ContentUris
-import android.content.ContentValues
-import android.content.Context
-import android.net.Uri
-import android.os.Build
-import android.os.Bundle
-import android.provider.MediaStore
-import android.provider.MediaStore.Images.Media
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.io.InputStream
-import java.security.MessageDigest
-import kotlin.coroutines.CoroutineContext
+import java.util.concurrent.atomic.AtomicBoolean
 
-private val installMutex = Mutex()
-
-/** Creates only app-owned, synthetic benchmark images. A pending record can be retried in place. */
-internal class ProbeFixtureInstaller(private val context: Context) {
-    private val resolver = context.contentResolver
-    private val collection = Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    private val path = bundledFixturePath(context.packageName)
-
+/** Repairs unpublished fixtures in place and preserves every published original. */
+internal class ProbeFixtureInstaller(private val store: ProbeFixtureStore) {
     suspend fun install() =
-        withContext(Dispatchers.IO) {
-            installMutex.withLock {
-                val job = currentCoroutineContext()
-                val records = readOwnedRecords()
-                readFixtureArchive(context.assets.open(FIXTURE_ARCHIVE), emptySet()) { name, source ->
-                    job.ensureActive()
-                    val expected = source.readBytes()
-                    val record = records[name]
-                    if (record == null || record.pending || !matches(record.uri, expected)) {
-                        writePhoto(record?.uri ?: createPending(name), expected.inputStream(), job)
+        edit {
+            val rows = store.rows(includePending = true)
+            val records = installableFixtureRows(rows, store.manifest, store.owner, store.path)
+            readFixtureArchive(store.openArchive(), store.manifest, checkActive) { spec, content ->
+                val existing = records[spec.name]
+                val pending =
+                    fixtureToWrite(existing) { row ->
+                        store.matchesContent(row, spec, checkActive = checkActive)
                     }
+                if (pending) {
+                    val row = existing ?: store.insertPending(spec)
+                    store.writePending(row, content)
+                    checkActive()
+                    val saved = store.row(row.ref.id, includePending = true)
+                    if (saved == null || !saved.pending ||
+                        !store.matchesContent(saved, spec, checkActive = checkActive)
+                    ) {
+                        throw IOException("Pending fixture did not retain verified content")
+                    }
+                    checkActive()
+                    store.publish(saved)
                 }
             }
         }
 
-    @Suppress("DEPRECATION")
-    private fun readOwnedRecords(): Map<String, Record> {
-        val includePending = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val uri = if (includePending) collection else MediaStore.setIncludePending(collection)
-        val query =
-            Bundle().apply {
-                val selection = "${Media.RELATIVE_PATH} = ? AND ${Media.OWNER_PACKAGE_NAME} = ?"
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path, context.packageName))
-                if (includePending) putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
-            }
-        val columns = arrayOf(Media.DISPLAY_NAME, Media._ID, Media.IS_PENDING)
-        return resolver.query(uri, columns, query, null).use { cursor ->
-            if (cursor == null) throw IOException("Unable to read installed probe fixtures")
-            buildMap {
-                while (cursor.moveToNext()) {
-                    val name = cursor.getString(0)
-                    val photo = ContentUris.withAppendedId(collection, cursor.getLong(1))
-                    val record = Record(photo, cursor.getInt(2) != 0)
-                    if (get(name)?.pending != false) put(name, record)
-                }
+    suspend fun cleanup(): Int =
+        edit {
+            val entries = store.manifest.entries
+            store.rows(includePending = true).count { row ->
+                checkActive()
+                val spec = entries[row.name]
+                spec != null && store.deleteVerified(row, spec, checkActive)
             }
         }
-    }
 
-    private fun matches(
-        uri: Uri,
-        expected: ByteArray,
-    ): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val expectedHash = digest.digest(expected)
-        val actualHash =
-            resolver.openInputStream(uri)?.use { input ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var count = input.read(buffer)
-                while (count != -1) {
-                    digest.update(buffer, 0, count)
-                    count = input.read(buffer)
-                }
-                digest.digest()
+    private suspend fun <T> edit(operation: FixtureEdit.() -> T): T =
+        withContext(Dispatchers.IO) {
+            // Serialize install and removal without queuing a second maintenance operation.
+            if (!mutationActive.compareAndSet(false, true)) throw IOException("Fixture maintenance already running")
+            try {
+                val context = currentCoroutineContext()
+                FixtureEdit(context::ensureActive).operation()
+            } finally {
+                mutationActive.set(false)
             }
-        return actualHash != null && MessageDigest.isEqual(expectedHash, actualHash)
-    }
+        }
 
-    private fun createPending(name: String): Uri {
-        val values =
-            ContentValues().apply {
-                put(Media.DISPLAY_NAME, name)
-                put(Media.MIME_TYPE, "image/jpeg")
-                put(Media.RELATIVE_PATH, path)
-                put(Media.IS_PENDING, 1)
-            }
-        return resolver.insert(collection, values) ?: throw IOException("Unable to create a probe fixture")
-    }
+    private class FixtureEdit(val checkActive: () -> Unit)
 
-    private fun writePhoto(
-        uri: Uri,
-        source: InputStream,
-        job: CoroutineContext,
-    ) {
-        setPending(uri, true)
-        val destination = resolver.openOutputStream(uri, "wt") ?: throw IOException("Unable to open a probe fixture")
-        destination.use { source.copyTo(it) }
-        job.ensureActive()
-        setPending(uri, false)
+    private companion object {
+        val mutationActive = AtomicBoolean()
     }
+}
 
-    private fun setPending(
-        uri: Uri,
-        pending: Boolean,
-    ) {
-        val values = ContentValues().apply { put(Media.IS_PENDING, if (pending) 1 else 0) }
-        if (resolver.update(uri, values, null, null) != 1) throw IOException("Unable to update probe fixture state")
+internal fun installableFixtureRows(
+    rows: List<FixtureRow>,
+    manifest: ProbeFixtureManifest,
+    owner: String,
+    path: String,
+): Map<String, FixtureRow> {
+    val records = rows.associateBy { it.name }
+    val ids = rows.map { it.ref.id }.toSet()
+    val unexpected = rows.any { !it.isAt(owner, path) || it.name !in manifest.entries }
+    if (records.size != rows.size || ids.size != rows.size || unexpected) {
+        throw IOException("Unexpected row in the fixture directory")
     }
+    return records
+}
 
-    private data class Record(val uri: Uri, val pending: Boolean)
+internal fun fixtureToWrite(
+    existing: FixtureRow?,
+    matchesContent: (FixtureRow) -> Boolean,
+): Boolean {
+    if (existing == null || existing.pending) return true
+    // Only a slot that was already pending can be rewritten.
+    if (!matchesContent(existing)) throw IOException("Published fixture content has changed")
+    return false
 }
