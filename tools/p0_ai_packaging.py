@@ -24,7 +24,7 @@ ASSETS = {
 }
 ASSETS["aiCombined"] = {model: specs for assets in list(ASSETS.values()) for model, specs in assets.items()}
 AAR_SHA256 = "82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827"
-LIBRARIES = {"libonnxruntime.so", "libonnxruntime4j_jni.so"}
+LIBRARIES = {"libonnxruntime.so", "libonnxruntime4j_jni.so", "libandroidx.graphics.path.so"}
 MODEL_PATH = "assets/ai/models/"
 NOTICE_PATH = "assets/ai/notices/"
 

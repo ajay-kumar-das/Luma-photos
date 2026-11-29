@@ -51,10 +51,40 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: baseline-and-probe-releases
+          name: baseline-and-thumbnail-releases
           path: |
-            app/build/outputs/apk/*/release/*.apk
-            app/build/outputs/mapping/*Release/mapping.txt
+            app/build/outputs/apk/baseline/release/*.apk
+            app/build/outputs/apk/nativeProbe/release/*.apk
+            app/build/outputs/apk/coilProbe/release/*.apk
+            app/build/outputs/mapping/baselineRelease/mapping.txt
+            app/build/outputs/mapping/nativeProbeRelease/mapping.txt
+            app/build/outputs/mapping/coilProbeRelease/mapping.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-combined-release
+          path: |
+            app/build/outputs/apk/aiCombined/release/*.apk
+            app/build/outputs/mapping/aiCombinedRelease/mapping.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-runtime-and-detection-releases
+          path: |
+            app/build/outputs/apk/aiRuntime/release/*.apk
+            app/build/outputs/apk/aiDetection/release/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-ocr-and-label-releases
+          path: |
+            app/build/outputs/apk/aiOcr/release/*.apk
+            app/build/outputs/apk/aiLabels/release/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-embedding-release
+          path: app/build/outputs/apk/aiEmbedding/release/*.apk
           if-no-files-found: error
   emulator-offline:
     runs-on: ubuntu-latest

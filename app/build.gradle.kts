@@ -73,8 +73,6 @@ android {
             modelSets.forEach { assets.srcDir("src/aiProbe/model-sets/$it") }
         }
     }
-    packaging.jniLibs.useLegacyPackaging = true
-
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -94,6 +92,14 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        if (variant.productFlavors.any { (_, name) -> name in aiProbes }) {
+            variant.packaging.jniLibs.useLegacyPackaging.set(true)
+        }
     }
 }
 

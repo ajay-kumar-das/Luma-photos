@@ -135,4 +135,7 @@ internal suspend fun AssetManager.input(
     return prepared
 }
 
-internal fun AssetManager.lines(name: String): List<String> = open("ai/models/$name").bufferedReader(Charsets.UTF_8).use { it.readLines() }
+internal fun AssetManager.lines(name: String): List<String> {
+    val reader = open("ai/models/$name").bufferedReader(Charsets.UTF_8)
+    return reader.use { it.readLines() }
+}
