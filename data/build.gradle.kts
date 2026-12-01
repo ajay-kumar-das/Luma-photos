@@ -29,6 +29,4 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.room.testing)
-    androidTestImplementation(libs.paging.testing)
-    androidTestImplementation(libs.coroutines.test)
 }

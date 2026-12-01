@@ -1,8 +1,11 @@
 package com.luma.photos.data
 
 import android.util.Log
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import androidx.paging.PagingSource
-import androidx.paging.testing.asSnapshot
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,9 +15,18 @@ import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ProviderSnapshot
+import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
 import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -113,10 +125,7 @@ class CatalogDurabilityTest {
                     val view = (sync.synchronize(access, "retention") { true } as Outcome.Ok).value
                     val repository = TimelineRepository(db)
                     val timeline = repository.timeline(view, TimelineLevel.ALL_PHOTOS, ZoneId.of("UTC"), null) { true }
-                    val retained =
-                        timeline.asSnapshot {
-                            appendScrollWhile { it.media.position.id.rowId > 500 }
-                        }.map { it.media.position.id.rowId }
+                    val retained = retainedKeys(timeline)
                     assertTrue(retained.size in 60..300)
                     assertTrue(retained.first() < count)
                     assertTrue(retained.zipWithNext().all { (newer, older) -> newer - 1 == older })
@@ -124,6 +133,28 @@ class CatalogDurabilityTest {
                 }
             } finally {
                 context.deleteDatabase(name)
+            }
+        }
+
+    private suspend fun retainedKeys(timeline: Flow<PagingData<TimelineEntry>>): List<Long> =
+        withTimeout(15_000) {
+            val presenter =
+                object : PagingDataPresenter<TimelineEntry>(coroutineContext.minusKey(Job)) {
+                    override suspend fun presentPagingDataEvent(event: PagingDataEvent<TimelineEntry>) = Unit
+                }
+            val collection = launch { timeline.collectLatest { presenter.collectFrom(it) } }
+            try {
+                presenter.loadStateFlow.filterNotNull().first { it.refresh is LoadState.NotLoading }
+                fun tailKey(): Long = checkNotNull(presenter.peek(presenter.size - 1)).media.position.id.rowId
+                while (tailKey() > 500) {
+                    val before = tailKey()
+                    presenter[presenter.size - 1]
+                    // The live index can move when Paging evicts earlier pages. Wait on the identity.
+                    presenter.onPagesUpdatedFlow.first { tailKey() < before }
+                }
+                presenter.snapshot().items.map { it.media.position.id.rowId }
+            } finally {
+                collection.cancelAndJoin()
             }
         }
 
