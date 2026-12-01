@@ -30,7 +30,9 @@ class AndroidCatalogAccess(private val context: Context) {
             else -> arrayOf(READ_EXTERNAL_STORAGE)
         }
 
-    private fun granted(permission: String): Boolean = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    private fun granted(permission: String): Boolean {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun grant(
         full: Boolean,

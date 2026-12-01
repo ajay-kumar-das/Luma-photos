@@ -34,7 +34,7 @@ class CatalogTest {
         assertEquals(SyncPlan.Snapshot, SyncPlan.choose(AccessKind.FULL, snapshot, ProviderSnapshot("epoch", 9)))
         assertEquals(SyncPlan.Snapshot, SyncPlan.choose(AccessKind.FULL, snapshot, ProviderSnapshot("epoch", null)))
         assertEquals(SyncPlan.Snapshot, SyncPlan.choose(AccessKind.FULL, ProviderSnapshot("epoch", null), snapshot))
-        assertEquals(SyncPlan.Delta(10, 10), SyncPlan.choose(AccessKind.FULL, snapshot, snapshot))
+        assertEquals(SyncPlan.Unchanged, SyncPlan.choose(AccessKind.FULL, snapshot, snapshot))
         assertEquals(SyncPlan.Delta(10, 11), SyncPlan.choose(AccessKind.FULL, snapshot, ProviderSnapshot("epoch", 11)))
     }
 

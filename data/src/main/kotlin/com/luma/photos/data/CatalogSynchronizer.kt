@@ -100,13 +100,12 @@ class CatalogSynchronizer internal constructor(
                     if (grant == AccessKind.DENIED) continue
                     val previous = dao.checkpoint(volume, kind.code)?.snapshot()
                     val plan = requireNotNull(SyncPlan.choose(grant, previous, snapshot))
+                    if (plan == SyncPlan.Unchanged) continue
                     val delta = plan as? SyncPlan.Delta
                     if (delta != null) {
                         provider.scan(ProviderScan(volume, kind, idsOnly = true), stage)
                     }
-                    if (delta == null || delta.after != delta.through) {
-                        provider.scan(ProviderScan(volume, kind, delta), stage)
-                    }
+                    provider.scan(ProviderScan(volume, kind, delta), stage)
                     add(PendingScan(volume, kind, snapshot, plan))
                 }
             }

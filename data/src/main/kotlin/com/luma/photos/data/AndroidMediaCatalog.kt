@@ -34,7 +34,10 @@ class AndroidMediaCatalog(private val context: Context) {
         object : CatalogProvider {
             override suspend fun volumes(): Set<String> = withContext(dispatcher) { mountedVolumes() }
 
-            override suspend fun snapshot(volume: String): ProviderSnapshot = withContext(dispatcher) { readSnapshot(volume) }
+            override suspend fun snapshot(volume: String): ProviderSnapshot =
+                withContext(dispatcher) {
+                    readSnapshot(volume)
+                }
 
             override suspend fun scan(
                 scan: ProviderScan,
@@ -194,8 +197,11 @@ fun observeMediaChanges(
         if (!registered) resolver.unregisterContentObserver(observer)
     }
     return AutoCloseable {
-        resolver.unregisterContentObserver(observer)
-        context.unregisterReceiver(receiver)
+        try {
+            resolver.unregisterContentObserver(observer)
+        } finally {
+            context.unregisterReceiver(receiver)
+        }
     }
 }
 
@@ -229,7 +235,7 @@ private fun Cursor.readRow(
     val modified = getLong(DATE_MODIFIED)
     val taken = getLong(DATE_TAKEN)
     val captured =
-        if (taken in 1..MAX_DATE_MS) {
+        if (taken != 0L && taken in MIN_DATE_MS..MAX_DATE_MS) {
             taken
         } else {
             added.takeIf { it > 0 }
@@ -296,5 +302,6 @@ private const val GENERATION_ADDED = 7
 private const val IS_TRASHED = 8
 
 private const val BATCH_SIZE = 256
+private const val MIN_DATE_MS = -62135596800000L
 private const val MAX_DATE_MS = 253402300799999L
 private const val MILLIS_PER_SECOND = 1000L

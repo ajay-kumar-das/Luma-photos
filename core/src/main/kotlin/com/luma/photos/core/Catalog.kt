@@ -35,6 +35,8 @@ sealed interface SyncPlan {
 
     data object Selection : SyncPlan
 
+    data object Unchanged : SyncPlan
+
     data class Delta(val after: Long, val through: Long) : SyncPlan
 
     companion object {
@@ -48,7 +50,8 @@ sealed interface SyncPlan {
             return when {
                 access == AccessKind.DENIED -> null
                 access == AccessKind.SELECTED -> Selection
-                before != null && after != null && after >= before -> Delta(before, after)
+                before != null && before == after -> Unchanged
+                before != null && after != null && after > before -> Delta(before, after)
                 else -> Snapshot
             }
         }

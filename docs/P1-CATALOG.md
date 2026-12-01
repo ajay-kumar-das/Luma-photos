@@ -27,7 +27,8 @@ on resume, permission result, mounted-volume change or provider notification:
     snapshot mounted volumes and provider version/generation
     for each mounted volume and granted kind:
         full / new epoch / API 29: stage complete detail scan
-        full / unchanged epoch / API 30+: stage complete IDs and changed detail rows
+        full / newer generation in the same epoch: stage complete IDs and changed detail rows
+        full / same epoch and generation on API 30+: validate and reuse the committed catalog
         selected: stage only rows returned for the current OS selection
     in one Room transaction:
         validate grants, observer epoch, mounted volumes and provider snapshots
@@ -42,7 +43,7 @@ The selected token scopes Paging membership to one validated selection. A select
 
 The writer stages at most one scan cycle on disk. At most one batch of 256 provider rows is handed across the adapter boundary at a time. The main catalog and checkpoints change together. A scan with a null cursor, unstable ID sequence, read exception or failed final boundary check cannot commit reconciliation. API 29 exposes no per-volume generation or atomic provider snapshot. Complete scans use before/after provider version and foreground observer fencing. A provider-side transition that delivers no notification and keeps the same version cannot be detected atomically on API 29. Date-added values can also collide for reused IDs within one second on that API.
 
-The first library screen waits for a validated catalog commit and shows an indexing state. This chooses atomic authorization and consistency across volumes over progressive first-import publication. The first committed page is ordered newest first.
+The launcher uses a single activity instance to keep one foreground selection token and preview session. The first library screen waits for a validated catalog commit and shows an indexing state. This chooses atomic authorization and consistency across volumes over progressive first-import publication. The first committed page is ordered newest first.
 
 ## Timeline, Paging and future features
 
@@ -54,4 +55,4 @@ Future album membership can reference the composite identity in a separate Room 
 
 ## Verification
 
-The existing CI jobs retain architecture, static analysis, Kotlin coverage and release APK checks. Phase 1 adds API 29 and API 34 Android jobs for Room, migrations, real provider access, recovery, synthetic scale and Compose semantics. The synthetic harness generates 30K, 50K and 100K rows in bounded batches and reports committed database bytes, scan throughput, deep-page P95 and day-page latency. Throughput excludes actual device media I/O. Physical resource and device behavior validation remain tracked in [issue #8](https://github.com/ajay-kumar-das/Luma-photos/issues/8).
+The existing CI jobs retain architecture, static analysis, Kotlin coverage and release APK checks. Phase 1 adds API 29 and API 34 Android jobs for Room, migrations, real provider access, recovery, synthetic scale and Compose semantics. The synthetic harness generates 30K, 50K and 100K rows in bounded batches and reports committed database bytes, scan throughput, deep-page P95 and day-page latency. The 50K workload also compares 128, 256 and 512 row batches. Deep loads compare 80 and 120 items. A sustained scroll verifies contiguous keys and dropped distant pages. Throughput excludes actual device media I/O. Physical resource and device behavior validation remain tracked in [issue #8](https://github.com/ajay-kumar-das/Luma-photos/issues/8).

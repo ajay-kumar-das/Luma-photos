@@ -66,7 +66,9 @@ class CatalogIntegrationTest {
             assertEquals(2L, database.sync().checkpoint(primary, IMAGE_KIND)?.generation)
             assertTrue(provider.scans.any { it.idsOnly })
             assertTrue(provider.scans.any { it.delta?.after == 1L && it.delta.through == 2L })
+            val scansBefore = provider.scans.size
             assertEquals(keys(result), keys(ready()))
+            assertEquals(scansBefore, provider.scans.size)
         }
 
     @Test
@@ -234,9 +236,11 @@ class CatalogIntegrationTest {
             val view = ready()
             val zone = ZoneId.of("UTC")
             val query = TimelineQuery(view)
-            val original = database.timeline().rows(query.page(Direction.OLDER, null, false, 1)).single().item().position
+            val first = query.page(Direction.OLDER, null, false, 1)
+            val original = database.timeline().rows(first).single().item().position
             val firstGeneration = CompletableDeferred<Unit>()
-            val pageFlow = TimelineRepository(database).timeline(view, TimelineLevel.ALL_PHOTOS, zone, original) { true }
+            val repository = TimelineRepository(database)
+            val pageFlow = repository.timeline(view, TimelineLevel.ALL_PHOTOS, zone, original) { true }
             val generations =
                 async {
                     pageFlow.onEach { firstGeneration.complete(Unit) }.take(2).toList()

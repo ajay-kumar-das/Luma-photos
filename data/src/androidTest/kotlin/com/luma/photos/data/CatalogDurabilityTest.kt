@@ -2,6 +2,7 @@ package com.luma.photos.data
 
 import android.util.Log
 import androidx.paging.PagingSource
+import androidx.paging.testing.asSnapshot
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,6 +13,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ProviderSnapshot
 import com.luma.photos.core.TimelineLevel
+import com.luma.photos.core.TimelinePosition
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -92,67 +94,118 @@ class CatalogDurabilityTest {
             for (size in listOf(30_000, 50_000, 100_000)) measure(size)
         }
 
-    private suspend fun measure(size: Int) {
+    @Test
+    fun compareSyncBatchSizesAndInitialPageSizes() =
+        runBlocking {
+            measure(50_000, 128)
+            measure(50_000, 512)
+        }
+
+    @Test
+    fun sustainedPagingDropsDistantPagesAndRetainsContiguousKeys() =
+        runBlocking {
+            val name = "catalog-page-retention.db"
+            try {
+                withDatabase(name) { db ->
+                    val count = 2_000
+                    val provider = SyntheticProvider(count)
+                    val sync = CatalogSynchronizer(db, provider) { access }
+                    val view = (sync.synchronize(access, "retention") { true } as Outcome.Ok).value
+                    val repository = TimelineRepository(db)
+                    val timeline = repository.timeline(view, TimelineLevel.ALL_PHOTOS, ZoneId.of("UTC"), null) { true }
+                    val retained =
+                        timeline.asSnapshot {
+                            appendScrollWhile { it.media.position.id.rowId > 500 }
+                        }.map { it.media.position.id.rowId }
+                    assertTrue(retained.size in 60..300)
+                    assertTrue(retained.first() < count)
+                    assertTrue(retained.zipWithNext().all { (newer, older) -> newer - 1 == older })
+                    Log.i("LumaCatalogBenchmark", "P1_METRIC retained_items=${retained.size} max_size=300")
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+
+    private suspend fun measure(
+        size: Int,
+        batchSize: Int = 256,
+    ) {
         val name = "catalog-benchmark.db"
         try {
-            var syncNs: Long
-            var deepP95Us: Long
-            var groupedUs: Long
-            withDatabase(name) { db ->
-                val provider = SyntheticProvider(size)
-                val sync = CatalogSynchronizer(db, provider) { access }
-                var result: Outcome<CatalogView>
-                syncNs = measureNanoTime { result = sync.synchronize(access, "measure") { true } }
-                val view = (result as Outcome.Ok).value
-                assertTrue(provider.maxBatch <= 256)
-                val query = TimelineQuery(view)
-                val zone = ZoneId.of("America/New_York")
-                val source = CatalogPagingSource(db, query, TimelineLevel.ALL_PHOTOS, zone)
-                val anchorRow = staged(size.toLong() / 8, size)
-                val anchorQuery = query.edge(anchorRow.capturedMs, Direction.OLDER, true)
-                val anchor = db.timeline().rows(anchorQuery).single().item().position
-                val params = PagingSource.LoadParams.Refresh(anchor, 120, false)
-                assertEquals(120, (source.load(params) as PagingSource.LoadResult.Page).data.size)
-                deepP95Us =
-                    List(20) {
-                        measureNanoTime {
-                            val page = source.load(params) as PagingSource.LoadResult.Page
-                            assertEquals(anchor, page.data.first().media.position)
-                        } / 1000L
-                    }.sorted()[18]
-                val grouped = CatalogPagingSource(db, query, TimelineLevel.DAYS, zone)
-                groupedUs = measureNanoTime {
-                    val request = PagingSource.LoadParams.Refresh<com.luma.photos.core.TimelinePosition>(null, 60, false)
-                    val page = grouped.load(request) as PagingSource.LoadResult.Page
-                    assertTrue(page.data.size in 1..60)
-                    assertTrue(page.data.all { it.count > 0 })
-                } / 1000L
-                db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
-            }
+            val timings = withDatabase(name) { db -> measureCatalog(db, size, batchSize) }
             val bytes = context.getDatabasePath(name).length()
             assertTrue(bytes > 0)
-            val rowsPerSecond = size * 1_000_000_000L / syncNs.coerceAtLeast(1)
+            val rowsPerSecond = size * 1_000_000_000L / timings.syncNs.coerceAtLeast(1)
             Log.i(
                 "LumaCatalogBenchmark",
-                "P1_METRIC count=$size sync_rows_per_second=$rowsPerSecond " +
-                    "db_bytes=$bytes deep_page_p95_us=$deepP95Us day_page_us=$groupedUs",
+                "P1_METRIC count=$size batch=$batchSize sync_rows_per_second=$rowsPerSecond db_bytes=$bytes " +
+                    "deep80_p95_us=${timings.deep80Us} deep120_p95_us=${timings.deep120Us} day60_us=${timings.day60Us}",
             )
         } finally {
             context.deleteDatabase(name)
         }
     }
 
-    private suspend fun withDatabase(
+    private suspend fun measureCatalog(
+        db: CatalogDatabase,
+        size: Int,
+        batchSize: Int,
+    ): Timings {
+        val provider = SyntheticProvider(size, batchSize)
+        val sync = CatalogSynchronizer(db, provider) { access }
+        var result: Outcome<CatalogView>
+        val syncNs = measureNanoTime { result = sync.synchronize(access, "measure") { true } }
+        val view = (result as Outcome.Ok).value
+        assertTrue(provider.maxBatch <= batchSize)
+        val query = TimelineQuery(view)
+        val zone = ZoneId.of("America/New_York")
+        val source = CatalogPagingSource(db, query, TimelineLevel.ALL_PHOTOS, zone)
+        val anchorRow = staged(size.toLong() / 8, size)
+        val anchorQuery = query.edge(anchorRow.capturedMs, Direction.OLDER, true)
+        val anchor = db.timeline().rows(anchorQuery).single().item().position
+        val deep80Us = deepPageP95(source, anchor, 80)
+        val deep120Us = deepPageP95(source, anchor, 120)
+        val grouped = CatalogPagingSource(db, query, TimelineLevel.DAYS, zone)
+        val day60Us =
+            measureNanoTime {
+                val request = PagingSource.LoadParams.Refresh<TimelinePosition>(null, 60, false)
+                val page = grouped.load(request) as PagingSource.LoadResult.Page
+                assertTrue(page.data.size in 1..60)
+                assertTrue(page.data.all { it.count > 0 })
+            } / 1000L
+        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        return Timings(syncNs, deep80Us, deep120Us, day60Us)
+    }
+
+    private suspend fun deepPageP95(
+        source: CatalogPagingSource,
+        anchor: TimelinePosition,
+        loadSize: Int,
+    ): Long {
+        val request = PagingSource.LoadParams.Refresh(anchor, loadSize, false)
+        assertEquals(loadSize, (source.load(request) as PagingSource.LoadResult.Page).data.size)
+        return List(20) {
+            measureNanoTime {
+                val page = source.load(request) as PagingSource.LoadResult.Page
+                assertEquals(anchor, page.data.first().media.position)
+            } / 1000L
+        }.sorted()[18]
+    }
+
+    private suspend fun <T> withDatabase(
         name: String,
-        block: suspend (CatalogDatabase) -> Unit,
-    ) {
+        block: suspend (CatalogDatabase) -> T,
+    ): T {
         val database = Room.databaseBuilder(context, CatalogDatabase::class.java, name).build()
-        try {
+        return try {
             block(database)
         } finally {
             database.close()
         }
     }
+
+    private data class Timings(val syncNs: Long, val deep80Us: Long, val deep120Us: Long, val day60Us: Long)
 
     private fun staged(
         id: Long,
@@ -161,7 +214,10 @@ class CatalogDurabilityTest {
         volume, id, IMAGE_KIND, 1_700_000_000_000L + id * 60_000, id.coerceAtMost(count.toLong()), id, id, 1024, true,
     )
 
-    private inner class SyntheticProvider(private val size: Int) : CatalogProvider {
+    private inner class SyntheticProvider(
+        private val size: Int,
+        private val batchSize: Int = 256,
+    ) : CatalogProvider {
         var maxBatch = 0
             private set
 
@@ -178,7 +234,7 @@ class CatalogDurabilityTest {
             val last = scan.delta?.through ?: size.toLong()
             var next = first
             while (next <= last) {
-                val through = minOf(next + 255, last)
+                val through = minOf(next + batchSize - 1, last)
                 val batch = (next..through).map { staged(it, size).copy(detailed = !scan.idsOnly) }
                 maxBatch = maxOf(maxBatch, batch.size)
                 consume(batch)
