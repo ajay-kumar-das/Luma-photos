@@ -9,6 +9,7 @@ import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
+import com.luma.photos.core.MediaKind
 import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
@@ -42,7 +43,7 @@ interface LibrarySession : ThumbnailProvider<Bitmap> {
         access: LibraryAccess.Available,
         level: TimelineLevel,
         zone: ZoneId,
-        anchor: TimelinePosition?,
+        anchor: () -> TimelinePosition?,
     ): Flow<PagingData<TimelineEntry>>
 }
 
@@ -55,6 +56,8 @@ class LibraryViewModel(
     private val mutableLevel = MutableStateFlow(initialLevel)
     val level: StateFlow<TimelineLevel> = mutableLevel
     private val previewPermit = Semaphore(1)
+
+    @Volatile
     private var anchor = savedState.get<Bundle>("anchor")?.toPosition()
     private var offset = savedState.get<Float>("offset") ?: 0f
 
@@ -67,18 +70,14 @@ class LibraryViewModel(
         entry: TimelineEntry,
         fraction: Float,
     ) {
-        val time = anchor?.capturedMs
+        val previous = anchor
         val range = entry.range
-        if (time == null || range == null || time !in range.startMs until range.endExclusiveMs) {
-            anchor = entry.media.position
-            savedState["anchor"] =
-                Bundle().apply {
-                    putString("volume", entry.media.position.id.volume)
-                    putLong("row", entry.media.position.id.rowId)
-                    putLong("date", entry.media.position.capturedMs)
-                    putString("epoch", entry.media.position.providerEpoch)
-                    putLong("incarnation", entry.media.position.incarnation)
-                }
+        val resolved = entry.anchorResolution?.takeIf { it.requested == previous }?.resolved
+        val preserved = previous?.takeIf { range != null && it.capturedMs in range.startMs until range.endExclusiveMs }
+        val position = resolved ?: preserved ?: entry.media.position
+        if (position != previous) {
+            anchor = position
+            savedState["anchor"] = position.toBundle()
         }
         offset = fraction.coerceIn(0f, 1f)
         savedState["offset"] = offset
@@ -90,7 +89,7 @@ class LibraryViewModel(
         state: LibraryAccess.Available,
         level: TimelineLevel,
         zone: ZoneId,
-    ) = session.timeline(state, level, zone, anchor)
+    ) = session.timeline(state, level, zone) { anchor }
 
     val previews =
         object : ThumbnailProvider<Bitmap> {
@@ -107,6 +106,17 @@ class LibraryViewModel(
         val volume = getString("volume")
         val epoch = getString("epoch")
         if (volume == null || epoch == null) return null
-        return TimelinePosition(MediaId(volume, getLong("row")), getLong("date"), epoch, getLong("incarnation"))
+        val kind = getString("kind")?.let(MediaKind::valueOf)
+        return TimelinePosition(MediaId(volume, getLong("row")), getLong("date"), epoch, getLong("incarnation"), kind)
     }
+
+    private fun TimelinePosition.toBundle() =
+        Bundle().apply {
+            putString("volume", id.volume)
+            putLong("row", id.rowId)
+            putLong("date", capturedMs)
+            putString("epoch", providerEpoch)
+            putLong("incarnation", incarnation)
+            putString("kind", kind?.name)
+        }
 }

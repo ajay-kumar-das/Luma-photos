@@ -42,10 +42,11 @@ class CatalogTest {
     fun keysDistinguishIncarnationsWhileBucketKeysTrackLocalCalendar() {
         val id = MediaId("external_primary", 123)
         val revision = Revision("first", 1, 1, 2)
-        val summary = MediaSummary(MediaRef(id, revision), 10, MediaKind.IMAGE)
-        val first = CatalogItem(summary, 1)
-        val modified = CatalogItem(summary.copy(ref = MediaRef(id, revision.copy(generation = 2))), 1)
-        val reused = CatalogItem(summary, 2)
+        val ref = MediaRef(id, revision, MediaIncarnation(MediaKind.IMAGE, 1))
+        val summary = MediaSummary(ref, 10, MediaKind.IMAGE)
+        val first = CatalogItem(summary)
+        val modified = CatalogItem(summary.copy(ref = ref.copy(revision = revision.copy(generation = 2))))
+        val reused = CatalogItem(summary.copy(ref = ref.copy(incarnation = MediaIncarnation(MediaKind.IMAGE, 2))))
         assertEquals(first.position, modified.position)
         assertEquals(TimelineEntry(first).stableKey, TimelineEntry(modified).stableKey)
         assertNotEquals(TimelineEntry(first).stableKey, TimelineEntry(reused).stableKey)
@@ -55,13 +56,20 @@ class CatalogTest {
                 first.copy(
                     summary =
                         summary.copy(
-                            ref = MediaRef(id.copy(volume = "card"), revision),
+                            ref = ref.copy(id = id.copy(volume = "card")),
                         ),
                 ),
             ).stableKey,
         )
         val range = TimelineRange(0, 24)
         assertEquals(TimelineEntry(first, range, 2).stableKey, TimelineEntry(reused, range, 1).stableKey)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun catalogItemRejectsAnIncarnationForADifferentKind() {
+        val revision = Revision("first", 1, 1, 2)
+        val ref = MediaRef(MediaId("external_primary", 1), revision, MediaIncarnation(MediaKind.VIDEO, 1))
+        CatalogItem(MediaSummary(ref, 10, MediaKind.IMAGE))
     }
 
     @Test

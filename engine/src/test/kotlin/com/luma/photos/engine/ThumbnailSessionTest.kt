@@ -5,6 +5,8 @@ import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaAccessPolicy
 import com.luma.photos.core.MediaId
+import com.luma.photos.core.MediaIncarnation
+import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.Revision
@@ -129,11 +131,35 @@ class ThumbnailSessionTest {
             assertEquals(listOf(image), discarded)
         }
 
+    @Test
+    fun reusedProviderIdCannotUseOlderBitmapOrPublishAnInFlightIncarnation() =
+        runBlocking {
+            val original = request.copy(ref = request.ref.copy(incarnation = MediaIncarnation(MediaKind.IMAGE, 1)))
+            val newer = original.copy(ref = original.ref.copy(incarnation = MediaIncarnation(MediaKind.VIDEO, 2)))
+            access.expected = original.ref
+            val first = Image()
+            assertSame(first, (session.load(original) { Outcome.Ok(first) } as Outcome.Ok).value)
+            access.expected = newer.ref
+            assertEquals(Outcome.Error(Failure.STALE), session.load(original) { error("Stale cache hit") })
+            val rejected = Image(2)
+            val raced =
+                session.load(newer) {
+                    access.expected = original.ref
+                    Outcome.Ok(rejected)
+                }
+            assertEquals(Outcome.Error(Failure.STALE), raced)
+            assertEquals(listOf(rejected), discarded)
+            access.expected = newer.ref
+            val replacement = Image(3)
+            assertSame(replacement, (session.load(newer) { Outcome.Ok(replacement) } as Outcome.Ok).value)
+        }
+
     private data class Image(val bytes: Long = 1)
 
     private class FakeAccess(var current: AccessScope) : MediaAccessPolicy {
         var allowed = true
         var wait = false
+        var expected: MediaRef? = null
 
         override suspend fun scope() = current
 
@@ -142,7 +168,11 @@ class ThumbnailSessionTest {
             scope: AccessScope,
         ): Outcome<Unit> {
             if (wait) awaitCancellation()
-            return if (allowed) Outcome.Ok(Unit) else Outcome.Error(Failure.DENIED)
+            return when {
+                !allowed -> Outcome.Error(Failure.DENIED)
+                expected != null && expected != ref -> Outcome.Error(Failure.STALE)
+                else -> Outcome.Ok(Unit)
+            }
         }
     }
 }

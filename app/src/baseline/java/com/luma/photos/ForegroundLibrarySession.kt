@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.CancellationSignal
 import androidx.paging.PagingData
-import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaRef
@@ -26,8 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -38,27 +35,23 @@ internal class ForegroundLibrarySession(
     private val dependencies: LibraryDependencies,
 ) : LibrarySession {
     private val stateLock = Any()
-    private val mutableAccess = MutableStateFlow<LibraryAccess>(LibraryAccess.Indexing)
-    override val access = mutableAccess.asStateFlow()
+    private val presentation = ForegroundCatalogState()
+    override val access = presentation.access
     private var events: Channel<Unit>? = null
-    private var serial = 0L
-    private var published: Publication? = null
+    private var eventRevision = 0L
 
     @Volatile
     private var previews: NativeThumbnailProvider? = null
 
     private val authorizer =
         object : NativeMediaAccessPolicy {
-            override suspend fun scope(): AccessScope =
-                synchronized(stateLock) {
-                    published?.access?.scope ?: AccessScope(serial, AccessKind.DENIED)
-                }
+            override suspend fun scope(): AccessScope = synchronized(stateLock) { presentation.scope() }
 
             override suspend fun authorize(
                 ref: MediaRef,
                 scope: AccessScope,
             ): Outcome<Unit> {
-                if (!stillAuthorized(scope)) return Outcome.Error(Failure.STALE)
+                if (!stillAuthorized(scope, ref)) return Outcome.Error(Failure.STALE)
                 return dependencies.provider.authorize(ref)
             }
 
@@ -67,7 +60,7 @@ internal class ForegroundLibrarySession(
                 scope: AccessScope,
                 signal: CancellationSignal,
             ): Outcome<Unit> {
-                if (!stillAuthorized(scope)) return Outcome.Error(Failure.STALE)
+                if (!stillAuthorized(scope, ref)) return Outcome.Error(Failure.STALE)
                 return dependencies.provider.authorize(ref, signal)
             }
         }
@@ -96,7 +89,8 @@ internal class ForegroundLibrarySession(
         } finally {
             synchronized(stateLock) {
                 events = null
-                invalidate()
+                eventRevision++
+                presentation.hide()
             }
             changes.close()
             previews = null
@@ -114,16 +108,21 @@ internal class ForegroundLibrarySession(
     ) = withContext(Dispatchers.IO) {
         do {
             try {
-                observeMediaChanges(context) { refresh(hide = true) }.use {
-                    reconcile(previewSession)
-                    while (changes.receiveCatching().isSuccess) {
-                        delay(COALESCE_MS)
-                        changes.tryReceive()
-                        reconcile(previewSession)
+                observeMediaChanges(context) { change ->
+                    val grants = dependencies.access.current()
+                    synchronized(stateLock) {
+                        if (events === changes) {
+                            presentation.observeChange(change, grants)
+                            eventRevision++
+                            changes.trySend(Unit)
+                        }
                     }
+                }.use {
+                    refreshCatalog(changes, { delay(COALESCE_MS) }) { reconcile(previewSession) }
                 }
             } catch (_: SecurityException) {
-                synchronized(stateLock) { invalidate(LibraryAccess.Failed(Failure.DENIED)) }
+                synchronized(stateLock) { presentation.hide(LibraryAccess.Failed(Failure.DENIED)) }
+                previewSession.updateAccess(synchronized(stateLock) { presentation.scope() })
             }
         } while (changes.receiveCatching().isSuccess)
     }
@@ -131,52 +130,70 @@ internal class ForegroundLibrarySession(
     override fun refresh(hide: Boolean) {
         synchronized(stateLock) {
             val channel = events ?: return
-            if (hide) invalidate()
+            if (hide) presentation.hide()
+            eventRevision++
             channel.trySend(Unit)
         }
     }
 
-    private fun invalidate(state: LibraryAccess = LibraryAccess.Indexing) {
-        serial++
-        published = null
-        mutableAccess.value = state
+    private suspend fun reconcile(previewSession: NativeThumbnailProvider): Boolean {
+        val grants = dependencies.access.current()
+        val selected = if (grants.selected) UUID.randomUUID().toString() else ""
+        val revision =
+            synchronized(stateLock) {
+                if (grants.selected && presentation.publication != null) presentation.hide()
+                presentation.checkGrants(grants)
+                eventRevision
+            }
+        previewSession.updateAccess(synchronized(stateLock) { presentation.scope() })
+        val result =
+            dependencies.sync.synchronize(grants, selected, onAuthority = { versions ->
+                val scope =
+                    synchronized(stateLock) {
+                        presentation.checkAuthority(versions)
+                        presentation.scope()
+                    }
+                previewSession.updateAccess(scope)
+            }) {
+                synchronized(stateLock) { eventRevision == revision }
+            }
+        val liveGrants = dependencies.access.current()
+        val verified = if (liveGrants == grants) result else Outcome.Error(Failure.STALE)
+        return when (verified) {
+            is Outcome.Ok -> {
+                publish(verified.value, previewSession, revision)
+                false
+            }
+            is Outcome.Error ->
+                synchronized(stateLock) {
+                    presentation.checkGrants(liveGrants)
+                    if (eventRevision != revision) return@synchronized false
+                    when {
+                        verified.reason == Failure.DENIED -> presentation.hide(LibraryAccess.Denied)
+                        verified.reason != Failure.STALE || presentation.publication == null ->
+                            presentation.hide(LibraryAccess.Failed(verified.reason))
+                    }
+                    verified.reason == Failure.STALE
+                }.also {
+                    previewSession.updateAccess(synchronized(stateLock) { presentation.scope() })
+                }
+        }
     }
 
-    private suspend fun reconcile(previewSession: NativeThumbnailProvider) {
-        val version =
+    private fun publish(
+        view: CatalogView,
+        previews: NativeThumbnailProvider,
+        revision: Long,
+    ) {
+        val next =
             synchronized(stateLock) {
-                invalidate()
-                serial
+                if (eventRevision != revision) null else presentation.prepare(view)
             }
-        previewSession.updateAccess(AccessScope(version, AccessKind.DENIED))
-        val grants = dependencies.access.current()
-        val result =
-            if (grants.denied) {
-                Outcome.Error(Failure.DENIED)
-            } else {
-                dependencies.sync.synchronize(grants, UUID.randomUUID().toString()) {
-                    synchronized(stateLock) { serial == version }
-                }
+        if (next != null) {
+            previews.updateAccess(next.access.scope)
+            synchronized(stateLock) {
+                if (eventRevision == revision) presentation.publish(next) else presentation.hide()
             }
-        val scope = AccessScope(version + 1, if (grants.selected) AccessKind.SELECTED else AccessKind.FULL)
-        val verified = if (dependencies.access.current() == grants) result else Outcome.Error(Failure.STALE)
-        if (verified is Outcome.Ok) previewSession.updateAccess(scope)
-        synchronized(stateLock) {
-            if (serial != version) return
-            serial++
-            mutableAccess.value =
-                when (verified) {
-                    is Outcome.Ok ->
-                        LibraryAccess.Available(scope, grants).also {
-                            published = Publication(it, verified.value)
-                        }
-                    is Outcome.Error ->
-                        if (verified.reason == Failure.DENIED) {
-                            LibraryAccess.Denied
-                        } else {
-                            LibraryAccess.Failed(verified.reason)
-                        }
-                }
         }
     }
 
@@ -184,15 +201,13 @@ internal class ForegroundLibrarySession(
         access: LibraryAccess.Available,
         level: TimelineLevel,
         zone: ZoneId,
-        anchor: TimelinePosition?,
+        anchor: () -> TimelinePosition?,
     ): Flow<PagingData<TimelineEntry>> {
-        val view = synchronized(stateLock) { published?.takeIf { it.access == access }?.view }
+        val view = synchronized(stateLock) { presentation.publication?.takeIf { it.access == access }?.view }
         return if (view == null) {
             flowOf(PagingData.empty())
         } else {
-            dependencies.timeline.timeline(view, level, zone, anchor) {
-                stillAuthorized(access.scope)
-            }
+            dependencies.timeline.timeline(view, level, zone, anchor) { stillAuthorized(access.scope) }
         }
     }
 
@@ -200,13 +215,15 @@ internal class ForegroundLibrarySession(
         return previews?.load(request) ?: Outcome.Error(Failure.STALE)
     }
 
-    private fun stillAuthorized(scope: AccessScope): Boolean {
-        val grants = synchronized(stateLock) { published?.access?.takeIf { it.scope == scope }?.grants }
-        if (grants == null || dependencies.access.current() != grants) return false
-        return synchronized(stateLock) { published?.access?.scope == scope }
+    private fun stillAuthorized(
+        scope: AccessScope,
+        ref: MediaRef? = null,
+    ): Boolean {
+        val grants = synchronized(stateLock) { presentation.publication?.access?.takeIf { it.scope == scope }?.grants }
+        val permitted = grants != null && (ref == null || grants.permitsPreview(ref))
+        if (!permitted || dependencies.access.current() != grants) return false
+        return synchronized(stateLock) { presentation.publication?.access?.scope == scope }
     }
-
-    private data class Publication(val access: LibraryAccess.Available, val view: CatalogView)
 
     private companion object {
         const val COALESCE_MS = 150L

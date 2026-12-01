@@ -6,6 +6,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.room.withTransaction
+import com.luma.photos.core.TimelineAnchorResolution
 import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -29,7 +30,7 @@ class TimelineRepository(private val database: CatalogDatabase) {
         view: CatalogView,
         level: TimelineLevel,
         zone: ZoneId,
-        anchor: TimelinePosition?,
+        anchor: () -> TimelinePosition?,
         isCurrent: () -> Boolean,
     ): Flow<PagingData<TimelineEntry>> =
         channelFlow {
@@ -42,8 +43,8 @@ class TimelineRepository(private val database: CatalogDatabase) {
                 }
             }
             ready.await()
-            Pager(PagingConfig(PAGE_SIZE, PREFETCH, false, INITIAL_LOAD, MAX_RETAINED), anchor) {
-                CatalogPagingSource(database, query, level, zone, isCurrent).also(active::set)
+            Pager(PagingConfig(PAGE_SIZE, PREFETCH, false, INITIAL_LOAD, MAX_RETAINED), anchor()) {
+                CatalogPagingSource(database, query, level, zone, isCurrent, anchor).also(active::set)
             }.flow.collect { send(it) }
         }.buffer(Channel.CONFLATED)
 
@@ -66,11 +67,12 @@ internal class CatalogPagingSource(
     private val level: TimelineLevel,
     private val zone: ZoneId,
     private val isCurrent: () -> Boolean = { true },
+    private val viewportAnchor: () -> TimelinePosition? = { null },
 ) : PagingSource<TimelinePosition, TimelineEntry>() {
     private val dao = database.timeline()
 
     override fun getRefreshKey(state: PagingState<TimelinePosition, TimelineEntry>): TimelinePosition? =
-        state.anchorPosition?.let { state.closestItemToPosition(it)?.media?.position }
+        viewportAnchor() ?: state.anchorPosition?.let { state.closestItemToPosition(it)?.media?.position }
 
     override suspend fun load(params: LoadParams<TimelinePosition>): LoadResult<TimelinePosition, TimelineEntry> =
         try {
@@ -84,7 +86,7 @@ internal class CatalogPagingSource(
                         dao.rows(query.page(direction, key?.let(::TimelineBound), refresh, params.loadSize))
                             .map { TimelineEntry(it.item()) }
                     } else {
-                        groups(key, direction, refresh, params.loadSize)
+                        groups(key, direction, refresh, params.loadSize, params.key.takeIf { refresh })
                     }
                 }
             requireCurrent()
@@ -126,6 +128,7 @@ internal class CatalogPagingSource(
         direction: Direction,
         refresh: Boolean,
         limit: Int,
+        requested: TimelinePosition?,
     ): List<TimelineEntry> {
         var range = key?.let { TimelineBuckets.range(it.capturedMs, level, zone) }
         return buildList {
@@ -139,7 +142,15 @@ internal class CatalogPagingSource(
                     }
                 if (current == null) return@buildList
                 val row = dao.rows(query.range(current, false)).firstOrNull()
-                if (row != null) add(TimelineEntry(row.item(), current, dao.count(query.range(current, true))))
+                if (row == null) return@buildList
+                val count = dao.count(query.range(current, true))
+                val resolution =
+                    if (index == 0 && requested != null && key != null) {
+                        TimelineAnchorResolution(requested, key)
+                    } else {
+                        null
+                    }
+                add(TimelineEntry(row.item(), current, count, resolution))
                 range = current
             }
         }

@@ -12,19 +12,45 @@ data class CatalogAccess(val images: AccessKind, val videos: AccessKind) {
         }
 }
 
-data class CatalogItem(val summary: MediaSummary, val incarnation: Long) {
+data class CatalogItem(val summary: MediaSummary) {
+    private val incarnation = requireNotNull(summary.ref.incarnation)
+
+    init {
+        require(incarnation.kind == summary.kind)
+    }
+
     val position: TimelinePosition
-        get() = TimelinePosition(summary.ref.id, summary.capturedMs, summary.ref.revision.providerEpoch, incarnation)
+        get() =
+            TimelinePosition(
+                summary.ref.id,
+                summary.capturedMs,
+                summary.ref.revision.providerEpoch,
+                incarnation.added,
+                incarnation.kind,
+            )
 }
 
 /** Captured time survives deletion. Epoch and incarnation distinguish reused provider IDs. */
-data class TimelinePosition(val id: MediaId, val capturedMs: Long, val providerEpoch: String, val incarnation: Long)
+data class TimelinePosition(
+    val id: MediaId,
+    val capturedMs: Long,
+    val providerEpoch: String,
+    val incarnation: Long,
+    val kind: MediaKind? = null,
+)
 
-data class TimelineEntry(val media: CatalogItem, val range: TimelineRange? = null, val count: Int = 1) {
+data class TimelineAnchorResolution(val requested: TimelinePosition, val resolved: TimelinePosition)
+
+data class TimelineEntry(
+    val media: CatalogItem,
+    val range: TimelineRange? = null,
+    val count: Int = 1,
+    val anchorResolution: TimelineAnchorResolution? = null,
+) {
     val stableKey: String
         get() =
             range?.startMs?.toString() ?: media.position.let {
-                "${it.id.volume}:${it.id.rowId}:${it.providerEpoch}:${it.incarnation}"
+                "${it.id.volume}:${it.id.rowId}:${it.providerEpoch}:${it.incarnation}:${it.kind}"
             }
 }
 

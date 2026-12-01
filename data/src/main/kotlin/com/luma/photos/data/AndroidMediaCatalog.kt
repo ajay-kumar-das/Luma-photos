@@ -17,6 +17,7 @@ import android.os.OperationCanceledException
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import com.luma.photos.core.Failure
+import com.luma.photos.core.MediaIncarnation
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
@@ -58,15 +59,16 @@ class AndroidMediaCatalog(private val context: Context) {
     fun authorize(
         ref: MediaRef,
         signal: CancellationSignal,
-    ): Outcome<Unit> =
-        try {
+    ): Outcome<Unit> {
+        val incarnation = ref.incarnation ?: return Outcome.Error(Failure.STALE)
+        return try {
             val id = ref.id
             if (id.volume !in mountedVolumes() || readVersion(id.volume) != ref.revision.providerEpoch) {
                 Outcome.Error(Failure.STALE)
             } else {
-                val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri(id.volume), id.rowId)
+                val uri = ContentUris.withAppendedId(collection(id.volume, incarnation.kind), id.rowId)
                 val query = rowsProjection(idsOnly = false)
-                resolver.query(uri, query, null, null, null, signal)?.use { it.authorizeRow(ref) }
+                resolver.query(uri, query, null, null, null, signal)?.use { it.authorizeRow(ref, incarnation) }
                     ?: Outcome.Error(Failure.RETRYABLE)
             }
         } catch (_: SecurityException) {
@@ -78,6 +80,7 @@ class AndroidMediaCatalog(private val context: Context) {
         } catch (_: OperationCanceledException) {
             Outcome.Error(Failure.RETRYABLE)
         }
+    }
 
     private fun mountedVolumes(): Set<String> = MediaStore.getExternalVolumeNames(context) + MediaStore.VOLUME_INTERNAL
 
@@ -159,21 +162,23 @@ class AndroidMediaCatalog(private val context: Context) {
         }
 }
 
+enum class MediaChange { CONTENT, STORAGE }
+
 fun observeMediaChanges(
     context: Context,
-    onChange: () -> Unit,
+    onChange: (MediaChange) -> Unit,
 ): AutoCloseable {
     val resolver = context.contentResolver
     val observer =
         object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) = onChange()
+            override fun onChange(selfChange: Boolean) = onChange(MediaChange.CONTENT)
         }
     val receiver =
         object : BroadcastReceiver() {
             override fun onReceive(
                 context: Context,
                 intent: Intent,
-            ) = onChange()
+            ) = onChange(MediaChange.STORAGE)
         }
     val storage =
         IntentFilter().apply {
@@ -275,16 +280,23 @@ private fun rowsProjection(idsOnly: Boolean): Array<String> {
 
 private val hasGenerations: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
-private fun Cursor.authorizeRow(ref: MediaRef): Outcome<Unit> =
+private fun Cursor.authorizeRow(
+    ref: MediaRef,
+    incarnation: MediaIncarnation,
+): Outcome<Unit> =
     when {
         !moveToFirst() -> Outcome.Error(Failure.MISSING)
-        hidden() || !matchesRevision(ref) -> Outcome.Error(Failure.STALE)
+        hidden() || !matchesRevision(ref, incarnation) -> Outcome.Error(Failure.STALE)
         else -> Outcome.Ok(Unit)
     }
 
-private fun Cursor.matchesRevision(ref: MediaRef): Boolean {
+private fun Cursor.matchesRevision(
+    ref: MediaRef,
+    incarnation: MediaIncarnation,
+): Boolean {
     val revision = ref.revision
-    return getLong(DATE_MODIFIED) == revision.modifiedSeconds &&
+    val added = getLong(if (hasGenerations) GENERATION_ADDED else DATE_ADDED)
+    return added == incarnation.added && getLong(DATE_MODIFIED) == revision.modifiedSeconds &&
         getLong(SIZE).coerceAtLeast(0) == revision.bytes &&
         (!hasGenerations || getLong(GENERATION_MODIFIED) == revision.generation)
 }

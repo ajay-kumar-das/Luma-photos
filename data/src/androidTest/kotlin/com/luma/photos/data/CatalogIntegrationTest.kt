@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -73,23 +74,64 @@ class CatalogIntegrationTest {
         }
 
     @Test
-    fun selectedAndDeniedScopesNeverReconcileMissingRowsOrAdvanceTheirCheckpoints() =
+    fun wideningSelectedVideoAccessRebuildsMembershipAndMetadataAtTheSameGeneration() =
         runBlocking {
             val first = row(primary, 1, kind = VIDEO_KIND)
             val second = row(primary, 2, kind = VIDEO_KIND)
             provider.rows = listOf(first, second, row(primary, 3))
             ready()
             permissions = limited
-            provider.generation = 2
-            provider.rows = listOf(first.copy(generation = 2), row(primary, 3))
+            provider.rows = listOf(first.copy(capturedMs = 50), row(primary, 3))
             val selected = ready()
-            assertEquals(listOf(3L, 1L), keys(selected).map { it.second })
+            assertEquals(listOf(1L, 3L), keys(selected).map { it.second })
+            assertNull(database.sync().checkpoint(primary, VIDEO_KIND))
+            assertEquals(1L, database.sync().checkpoint(primary, IMAGE_KIND)?.generation)
+            assertEquals(listOf(1L, 3L, 2L), keys(CatalogView(all, setOf(primary), "unused")).map { it.second })
+            provider.rows = listOf(second, row(primary, 3))
+            assertEquals(listOf(3L, 2L), keys(ready()).map { it.second })
+            permissions = all
+            provider.rows = listOf(first.copy(capturedMs = 25), row(primary, 3))
+            val widened = ready()
+            assertEquals(listOf(1L, 3L), keys(widened).map { it.second })
+            val firstPage = TimelineQuery(widened).page(Direction.OLDER, null, false, 1)
+            val firstRow = database.timeline().rows(firstPage).single()
+            assertEquals(25L, firstRow.capturedMs)
             assertEquals(1L, database.sync().checkpoint(primary, VIDEO_KIND)?.generation)
-            assertEquals(listOf(3L, 2L, 1L), keys(CatalogView(all, setOf(primary), "unused")).map { it.second })
-            assertEquals(listOf(3L), keys(selected.copy(selection = "next")).map { it.second })
+        }
+
+    @Test
+    fun fullyDeniedRefreshRevokesCheckpointsEvenAcrossDetachedVolumes() =
+        runBlocking {
+            provider.rows = listOf(row(primary, 1), row(card, 1), row(primary, 2, kind = VIDEO_KIND))
+            ready()
+            provider.mounted = setOf(primary)
             permissions = denied
             assertEquals(Outcome.Error(Failure.DENIED), runSync())
-            assertTrue(keys(selected.copy(access = denied)).isEmpty())
+            assertNull(database.sync().checkpoint(card, IMAGE_KIND))
+            assertNull(database.sync().checkpoint(primary, VIDEO_KIND))
+            assertEquals(3, keys(CatalogView(all, setOf(primary, card), "unfiltered")).size)
+            provider.mounted = setOf(primary, card)
+            permissions = all
+            provider.rows = listOf(row(card, 1, captured = 100))
+            assertEquals(listOf(card to 1L), keys(ready()))
+        }
+
+    @Test
+    fun selectedCrossKindReplacementInvalidatesDisplacedFullCheckpoint() =
+        runBlocking {
+            provider.rows = listOf(row(primary, 1))
+            ready()
+            permissions = limited
+            provider.rows = listOf(row(primary, 1, kind = VIDEO_KIND))
+            assertEquals(listOf(primary to 1L), keys(ready()))
+            assertNull(database.sync().checkpoint(primary, IMAGE_KIND))
+            permissions = all
+            provider.rows = listOf(row(primary, 1, captured = 100))
+            val restored = ready()
+            val restoredPage = TimelineQuery(restored).page(Direction.OLDER, null, false, 1)
+            val restoredRow = database.timeline().rows(restoredPage).single()
+            assertEquals(IMAGE_KIND, restoredRow.kind)
+            assertEquals(100L, restoredRow.capturedMs)
         }
 
     @Test
@@ -140,7 +182,7 @@ class CatalogIntegrationTest {
             provider.onSnapshot = { if (++snapshots == 5) permissions = denied }
             assertEquals(Outcome.Error(Failure.STALE), runSync())
             assertEquals(listOf(primary to 1L), keys(before))
-            assertEquals(1L, database.sync().checkpoint(primary, IMAGE_KIND)?.generation)
+            assertNull(database.sync().checkpoint(primary, IMAGE_KIND))
         }
 
     @Test
@@ -241,7 +283,7 @@ class CatalogIntegrationTest {
             val original = database.timeline().rows(first).single().item().position
             val firstGeneration = CompletableDeferred<Unit>()
             val repository = TimelineRepository(database)
-            val pageFlow = repository.timeline(view, TimelineLevel.ALL_PHOTOS, zone, original) { true }
+            val pageFlow = repository.timeline(view, TimelineLevel.ALL_PHOTOS, zone, { original }) { true }
             val generations =
                 async {
                     pageFlow.onEach { firstGeneration.complete(Unit) }.take(2).toList()
@@ -256,6 +298,45 @@ class CatalogIntegrationTest {
             val request = PagingSource.LoadParams.Refresh(original, 10, false)
             val page = source.load(request) as PagingSource.LoadResult.Page
             assertEquals(2L, page.data.first().media.position.id.rowId)
+        }
+
+    @Test
+    fun groupedRefreshReturnsTheResolvedAnchorAlongsideTheRepresentative() =
+        runBlocking {
+            provider.rows = listOf(row(primary, 1, captured = 100), row(primary, 2, captured = 80))
+            val original = ready()
+            val zone = ZoneId.of("UTC")
+            val query = TimelineQuery(original)
+            val anchor = database.timeline().rows(query.edge(80, Direction.OLDER, true)).single().item().position
+            val request = PagingSource.LoadParams.Refresh(anchor, 10, false)
+            val initial =
+                CatalogPagingSource(database, query, TimelineLevel.DAYS, zone).load(request)
+                    as PagingSource.LoadResult.Page
+            assertEquals(1L, initial.data.single().media.position.id.rowId)
+            assertEquals(anchor, initial.data.single().anchorResolution?.resolved)
+            provider.generation = 2
+            val replacement = row(primary, 2, 2, captured = 600).copy(incarnation = 2)
+            provider.rows = listOf(replacement, row(primary, 3, 2, captured = 81))
+            val refreshed =
+                CatalogPagingSource(database, TimelineQuery(ready()), TimelineLevel.DAYS, zone).load(request)
+                    as PagingSource.LoadResult.Page
+            val entry = refreshed.data.single()
+            assertEquals(2L, entry.media.position.id.rowId)
+            assertEquals(anchor, entry.anchorResolution?.requested)
+            assertEquals(3L, entry.anchorResolution?.resolved?.id?.rowId)
+        }
+
+    @Test
+    fun identicalSnapshotSkipsUnchangedHotRows() =
+        runBlocking {
+            val snapshot = row(primary, 1, generation = null)
+            provider.generation = null
+            provider.rows = listOf(snapshot)
+            val view = ready()
+            database.sync().stage(listOf(snapshot))
+            assertEquals(0, database.sync().updateExisting(primary, IMAGE_KIND, view.versions.getValue(primary), null))
+            database.sync().stage(listOf(snapshot.copy(capturedMs = 50)))
+            assertEquals(1, database.sync().updateExisting(primary, IMAGE_KIND, view.versions.getValue(primary), null))
         }
 
     private suspend fun ready(): CatalogView = (runSync() as Outcome.Ok).value

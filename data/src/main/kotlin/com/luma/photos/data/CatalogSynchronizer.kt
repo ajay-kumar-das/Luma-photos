@@ -49,14 +49,15 @@ class CatalogSynchronizer internal constructor(
     suspend fun synchronize(
         access: CatalogAccess,
         selection: String,
+        onAuthority: (Map<String, String>) -> Unit = {},
         isCurrent: () -> Boolean,
     ): Outcome<CatalogView> =
         writer.withLock {
-            if (access.denied) return@withLock Outcome.Error(Failure.DENIED)
             try {
-                val volumes = provider.volumes()
                 validateAccess(access, isCurrent)
-                val snapshots = volumes.associateWith { provider.snapshot(it) }
+                revokeCheckpoints(access)
+                if (access.denied) return@withLock Outcome.Error(Failure.DENIED)
+                val snapshots = readSnapshots(onAuthority)
                 dao.clearStage()
                 val pending =
                     prepare(snapshots, access) { batch ->
@@ -64,16 +65,16 @@ class CatalogSynchronizer internal constructor(
                         dao.stage(batch)
                     }
                 database.withTransaction {
-                    validateBoundaries(snapshots, access, isCurrent)
+                    validateBoundaries(snapshots, access, onAuthority, isCurrent)
                     for (item in pending) publish(item, selection)
                     dao.clearStage()
-                    validateBoundaries(snapshots, access, isCurrent)
+                    validateBoundaries(snapshots, access, onAuthority, isCurrent)
                 }
-                Outcome.Ok(CatalogView(access, volumes, selection))
+                Outcome.Ok(CatalogView(access, snapshots.keys, selection, snapshots.mapValues { it.value.version }))
             } catch (_: SecurityException) {
                 Outcome.Error(Failure.DENIED)
-            } catch (_: ScanChanged) {
-                Outcome.Error(Failure.STALE)
+            } catch (changed: ScanChanged) {
+                rejectChangedScan(changed)
             } catch (_: OperationCanceledException) {
                 currentCoroutineContext().ensureActive()
                 Outcome.Error(Failure.RETRYABLE)
@@ -86,6 +87,19 @@ class CatalogSynchronizer internal constructor(
             } catch (_: IllegalArgumentException) {
                 Outcome.Error(Failure.RETRYABLE)
             }
+        }
+
+    private suspend fun revokeCheckpoints(access: CatalogAccess) {
+        val restricted = MediaKind.entries.filter { access.forKind(it) != AccessKind.FULL }.map { it.code }
+        if (restricted.isNotEmpty()) dao.invalidateCheckpoints(restricted)
+    }
+
+    private suspend fun rejectChangedScan(changed: ScanChanged): Outcome.Error =
+        try {
+            changed.grants?.let { revokeCheckpoints(it) }
+            Outcome.Error(Failure.STALE)
+        } catch (_: SQLException) {
+            Outcome.Error(Failure.RETRYABLE)
         }
 
     private suspend fun prepare(
@@ -117,23 +131,32 @@ class CatalogSynchronizer internal constructor(
     ) {
         val kind = item.kind.code
         val selected = item.plan == SyncPlan.Selection
-        if (!selected) dao.reconcile(item.volume, kind)
+        if (selected) {
+            dao.invalidateDisplacedKinds(item.volume, kind)
+        } else {
+            dao.reconcile(item.volume, kind)
+        }
         val token = selection.takeIf { selected }
         dao.updateExisting(item.volume, kind, item.snapshot.version, token)
         dao.insertNew(item.volume, kind, item.snapshot.version, token)
         if (!selected) dao.save(Checkpoint(item.volume, kind, item.snapshot.version, item.snapshot.generation))
     }
 
+    private suspend fun readSnapshots(onAuthority: (Map<String, String>) -> Unit): Map<String, ProviderSnapshot> {
+        val snapshots = provider.volumes().associateWith { provider.snapshot(it) }
+        onAuthority(snapshots.mapValues { it.value.version })
+        return snapshots
+    }
+
     private suspend fun validateBoundaries(
         snapshots: Map<String, ProviderSnapshot>,
         access: CatalogAccess,
+        onAuthority: (Map<String, String>) -> Unit,
         isCurrent: () -> Boolean,
     ) {
-        if (provider.volumes() != snapshots.keys) throw ScanChanged()
-        for ((volume, snapshot) in snapshots) {
-            if (provider.snapshot(volume) != snapshot) throw ScanChanged()
-        }
+        val observed = readSnapshots(onAuthority)
         validateAccess(access, isCurrent)
+        if (observed != snapshots) throw ScanChanged()
     }
 
     private suspend fun validateAccess(
@@ -141,7 +164,9 @@ class CatalogSynchronizer internal constructor(
         isCurrent: () -> Boolean,
     ) {
         currentCoroutineContext().ensureActive()
-        if (accessNow() != access || !isCurrent()) throw ScanChanged()
+        val live = accessNow()
+        if (live != access) throw ScanChanged(live)
+        if (!isCurrent()) throw ScanChanged()
     }
 
     private data class PendingScan(
@@ -151,5 +176,5 @@ class CatalogSynchronizer internal constructor(
         val plan: SyncPlan,
     )
 
-    private class ScanChanged : IOException()
+    private class ScanChanged(val grants: CatalogAccess? = null) : IOException()
 }

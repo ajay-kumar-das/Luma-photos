@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.Failure
+import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.TimelinePosition
 import kotlinx.coroutines.CompletableDeferred
@@ -65,16 +66,22 @@ class MediaStoreAdapterTest {
                 assertTrue(row.bytes > 0)
                 val snapshot = adapter.provider.snapshot(primary)
                 assertEquals(Build.VERSION.SDK_INT >= 30, row.generation != null)
-                val ref =
+                val item =
                     MediaRow(
                         primary, id, row.kind, row.capturedMs, snapshot.version, row.generation,
                         row.incarnation, row.modifiedSeconds, row.bytes, null, row.hidden,
-                    ).item().summary.ref
+                    ).item()
+                val ref = item.summary.ref
                 assertEquals(Outcome.Ok(Unit), adapter.authorize(ref))
-                val position = TimelinePosition(ref.id, row.capturedMs, snapshot.version, row.incarnation)
-                verifyCatalog(position)
+                verifyCatalog(item.position)
                 val stale = ref.copy(revision = ref.revision.copy(bytes = row.bytes + 1))
                 assertEquals(Outcome.Error(Failure.STALE), adapter.authorize(stale))
+                val original = checkNotNull(ref.incarnation)
+                val reused = ref.copy(incarnation = original.copy(added = original.added + 1))
+                assertEquals(Outcome.Error(Failure.STALE), adapter.authorize(reused))
+                val wrongKind = ref.copy(incarnation = original.copy(kind = MediaKind.VIDEO))
+                assertTrue(adapter.authorize(wrongKind) is Outcome.Error)
+                assertEquals(Outcome.Error(Failure.STALE), adapter.authorize(ref.copy(incarnation = null)))
                 if (Build.VERSION.SDK_INT >= 30) {
                     val trash = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
                     resolver.update(uri, trash, null, null)

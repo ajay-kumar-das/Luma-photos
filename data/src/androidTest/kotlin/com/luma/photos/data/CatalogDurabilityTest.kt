@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,6 +69,29 @@ class CatalogDurabilityTest {
                 migrated.query("SELECT rowId FROM scan_stage").use {
                     assertTrue(it.moveToFirst())
                     assertEquals(6L, it.getLong(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun migrationInvalidatesLegacyCheckpointsWhilePreservingMedia() {
+        val name = "catalog-checkpoint-migration.db"
+        try {
+            migration.createDatabase(name, 2).use { old ->
+                old.execSQL("INSERT INTO media VALUES ('external_primary', 5, 0, 10, 'v2', 3, 2, 1, 100, NULL, 0)")
+                old.execSQL("INSERT INTO sync_checkpoint VALUES ('external_primary', 0, 'v2', 3)")
+            }
+            migration.runMigrationsAndValidate(name, 3, true, CatalogDatabase.migration2To3).use { current ->
+                current.query("SELECT rowId, incarnation FROM media").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(5L, it.getLong(0))
+                    assertEquals(2L, it.getLong(1))
+                }
+                current.query("SELECT * FROM sync_checkpoint").use {
+                    assertNull(if (it.moveToFirst()) it.getString(0) else null)
                 }
             }
         } finally {
@@ -124,7 +148,8 @@ class CatalogDurabilityTest {
                     val sync = CatalogSynchronizer(db, provider) { access }
                     val view = (sync.synchronize(access, "retention") { true } as Outcome.Ok).value
                     val repository = TimelineRepository(db)
-                    val timeline = repository.timeline(view, TimelineLevel.ALL_PHOTOS, ZoneId.of("UTC"), null) { true }
+                    val zone = ZoneId.of("UTC")
+                    val timeline = repository.timeline(view, TimelineLevel.ALL_PHOTOS, zone, { null }) { true }
                     val retained = retainedKeys(timeline)
                     assertTrue(retained.size in 60..300)
                     assertTrue(retained.first() < count)
@@ -172,7 +197,10 @@ class CatalogDurabilityTest {
             Log.i(
                 "LumaCatalogBenchmark",
                 "P1_METRIC count=$size batch=$batchSize sync_rows_per_second=$rowsPerSecond db_bytes=$bytes " +
-                    "deep80_p95_us=${timings.deep80Us} deep120_p95_us=${timings.deep120Us} day60_us=${timings.day60Us}",
+                    "deep80_p95_us=${timings.deep80Us} deep120_p95_us=${timings.deep120Us} " +
+                    "day60_us=${timings.day60Us} " +
+                    "first_import_us=${timings.syncNs / 1000} unchanged_refresh_us=${timings.unchangedUs} " +
+                    "delta_refresh_us=${timings.deltaUs}",
             )
         } finally {
             context.deleteDatabase(name)
@@ -206,8 +234,16 @@ class CatalogDurabilityTest {
                 assertTrue(page.data.size in 1..60)
                 assertTrue(page.data.all { it.count > 0 })
             } / 1000L
+        val unchangedUs =
+            measureNanoTime {
+                assertEquals(Outcome.Ok(view), sync.synchronize(access, "measure") { true })
+            }
+        provider.modifyLatest = true
+        val deltaUs = measureNanoTime { assertEquals(Outcome.Ok(view), sync.synchronize(access, "measure") { true }) }
+        val latest = db.timeline().rows(query.page(Direction.OLDER, null, false, 1)).single()
+        assertEquals(size + 1L, latest.generation)
         db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-        return Timings(syncNs, deep80Us, deep120Us, day60Us)
+        return Timings(syncNs, deep80Us, deep120Us, day60Us, unchangedUs / 1000L, deltaUs / 1000L)
     }
 
     private suspend fun deepPageP95(
@@ -237,7 +273,14 @@ class CatalogDurabilityTest {
         }
     }
 
-    private data class Timings(val syncNs: Long, val deep80Us: Long, val deep120Us: Long, val day60Us: Long)
+    private data class Timings(
+        val syncNs: Long,
+        val deep80Us: Long,
+        val deep120Us: Long,
+        val day60Us: Long,
+        val unchangedUs: Long,
+        val deltaUs: Long,
+    )
 
     private fun staged(
         id: Long,
@@ -252,10 +295,13 @@ class CatalogDurabilityTest {
     ) : CatalogProvider {
         var maxBatch = 0
             private set
+        var modifyLatest = false
 
         override suspend fun volumes() = setOf(volume)
 
-        override suspend fun snapshot(volume: String) = ProviderSnapshot("synthetic-provider", size.toLong())
+        override suspend fun snapshot(volume: String) = ProviderSnapshot("synthetic-provider", generation())
+
+        private fun generation(): Long = size.toLong() + if (modifyLatest) 1 else 0
 
         override suspend fun scan(
             scan: ProviderScan,
@@ -263,7 +309,11 @@ class CatalogDurabilityTest {
         ) {
             if (scan.kind != MediaKind.IMAGE) return
             val first = (scan.delta?.after ?: 0) + 1
-            val last = scan.delta?.through ?: size.toLong()
+            val last = minOf(scan.delta?.through ?: size.toLong(), size.toLong())
+            if (scan.delta?.after == size.toLong() && modifyLatest) {
+                consume(listOf(staged(size.toLong(), size).copy(generation = generation())))
+                return
+            }
             var next = first
             while (next <= last) {
                 val through = minOf(next + batchSize - 1, last)

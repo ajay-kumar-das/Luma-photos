@@ -10,6 +10,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.luma.photos.core.CatalogItem
 import com.luma.photos.core.MediaId
+import com.luma.photos.core.MediaIncarnation
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.MediaSummary
@@ -40,15 +41,12 @@ internal data class MediaRow(
     val selection: String?,
     val hidden: Boolean,
 ) {
-    fun item() =
-        CatalogItem(
-            MediaSummary(
-                MediaRef(MediaId(volume, rowId), Revision(providerEpoch, generation, modifiedSeconds, bytes)),
-                capturedMs,
-                if (kind == IMAGE_KIND) MediaKind.IMAGE else MediaKind.VIDEO,
-            ),
-            incarnation,
-        )
+    fun item(): CatalogItem {
+        val mediaKind = if (kind == IMAGE_KIND) MediaKind.IMAGE else MediaKind.VIDEO
+        val revision = Revision(providerEpoch, generation, modifiedSeconds, bytes)
+        val ref = MediaRef(MediaId(volume, rowId), revision, MediaIncarnation(mediaKind, incarnation))
+        return CatalogItem(MediaSummary(ref, capturedMs, mediaKind))
+    }
 }
 
 @Entity(tableName = "sync_checkpoint", primaryKeys = ["volume", "kind"])
@@ -75,7 +73,13 @@ internal const val VIDEO_KIND = 1
 
 internal val MediaKind.code: Int get() = if (this == MediaKind.IMAGE) IMAGE_KIND else VIDEO_KIND
 
-@Database(entities = [MediaRow::class, Checkpoint::class, StagedRow::class], version = 2, exportSchema = true)
+private const val CATALOG_VERSION = 3
+
+@Database(
+    entities = [MediaRow::class, Checkpoint::class, StagedRow::class],
+    version = CATALOG_VERSION,
+    exportSchema = true,
+)
 abstract class CatalogDatabase : RoomDatabase() {
     internal abstract fun timeline(): TimelineDao
 
@@ -92,9 +96,17 @@ abstract class CatalogDatabase : RoomDatabase() {
                 }
             }
 
+        internal val migration2To3 =
+            object : Migration(2, CATALOG_VERSION) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    // Version 2 could keep a full checkpoint after writing a selected scan.
+                    db.execSQL("DELETE FROM sync_checkpoint")
+                }
+            }
+
         fun open(context: Context): CatalogDatabase =
             Room.databaseBuilder(context.applicationContext, CatalogDatabase::class.java, "media-catalog.db")
-                .addMigrations(migration1To2)
+                .addMigrations(migration1To2, migration2To3)
                 .build()
     }
 }

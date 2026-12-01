@@ -21,12 +21,14 @@ import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.CatalogItem
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
+import com.luma.photos.core.MediaIncarnation
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.MediaSummary
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.Revision
 import com.luma.photos.core.ThumbnailRequest
+import com.luma.photos.core.TimelineAnchorResolution
 import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -96,6 +98,27 @@ class LibraryScreenTest {
         assertEquals(older.position, session.requestedAnchor)
     }
 
+    @Test
+    fun replacesAStaleIntraGroupAnchorBeforeZoomRoundtripAndRecreation() {
+        val saved = SavedStateHandle()
+        val model = LibraryViewModel(session, saved)
+        val media = session.item
+        val deleted = media.copy(summary = media.summary.copy(capturedMs = media.summary.capturedMs - 3_600_000))
+        model.rememberViewport(TimelineEntry(deleted), 0.5f)
+        model.setLevel(TimelineLevel.DAYS)
+        val nearest = media.position.copy(id = media.position.id.copy(rowId = 2))
+        val range = TimelineBuckets.range(media.summary.capturedMs, TimelineLevel.DAYS, zone)
+        model.rememberViewport(
+            TimelineEntry(media, range, 2, TimelineAnchorResolution(deleted.position, nearest)),
+            0.5f,
+        )
+        model.setLevel(TimelineLevel.ALL_PHOTOS)
+        val recreated = LibraryViewModel(session, saved)
+        recreated.timeline(available(7, AccessKind.SELECTED), TimelineLevel.ALL_PHOTOS, zone)
+        assertEquals(nearest, session.requestedAnchor)
+        assertEquals(0.5f, recreated.viewportFraction())
+    }
+
     private fun available(
         epoch: Long,
         kind: AccessKind,
@@ -111,11 +134,14 @@ class LibraryScreenTest {
         val item =
             CatalogItem(
                 MediaSummary(
-                    MediaRef(MediaId("external_primary", 1), Revision("first", 1, 1, 100)),
+                    MediaRef(
+                        MediaId("external_primary", 1),
+                        Revision("first", 1, 1, 100),
+                        MediaIncarnation(MediaKind.IMAGE, 1),
+                    ),
                     Instant.parse("2024-03-15T12:00:00Z").toEpochMilli(),
                     MediaKind.IMAGE,
                 ),
-                1,
             )
 
         override suspend fun whileVisible() = Unit
@@ -128,9 +154,9 @@ class LibraryScreenTest {
             access: LibraryAccess.Available,
             level: TimelineLevel,
             zone: ZoneId,
-            anchor: TimelinePosition?,
+            anchor: () -> TimelinePosition?,
         ): Flow<PagingData<TimelineEntry>> {
-            requestedAnchor = anchor
+            requestedAnchor = anchor()
             val range = TimelineBuckets.range(item.summary.capturedMs, level, zone)
             val data = if (entries) listOf(TimelineEntry(item, range)) else emptyList()
             val finished = LoadState.NotLoading(endOfPaginationReached = true)

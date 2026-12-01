@@ -10,7 +10,12 @@ import com.luma.photos.core.TimelinePosition
 import com.luma.photos.core.TimelineRange
 
 /** A session receives this view only after a successful check of its mounted volumes and grants. */
-data class CatalogView(val access: CatalogAccess, val volumes: Set<String>, val selection: String)
+data class CatalogView(
+    val access: CatalogAccess,
+    val volumes: Set<String>,
+    val selection: String,
+    val versions: Map<String, String> = emptyMap(),
+)
 
 @Dao
 internal interface TimelineDao {
@@ -96,9 +101,9 @@ internal class TimelineQuery(view: CatalogView) {
 
     fun exact(position: TimelinePosition): SupportSQLiteQuery =
         query(
-            "volume = ? AND rowId = ? AND providerEpoch = ? AND incarnation = ?",
+            "volume = ? AND rowId = ? AND providerEpoch = ? AND incarnation = ? AND kind = ?",
             with(position) {
-                listOf(id.volume, id.rowId, providerEpoch, incarnation)
+                listOf(id.volume, id.rowId, providerEpoch, incarnation, kind?.code ?: -1)
             },
             limit = 1,
             target = QueryTarget.IDENTITY,
