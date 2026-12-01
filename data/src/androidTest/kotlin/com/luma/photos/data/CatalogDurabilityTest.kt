@@ -1,0 +1,189 @@
+package com.luma.photos.data
+
+import android.util.Log
+import androidx.paging.PagingSource
+import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.luma.photos.core.AccessKind
+import com.luma.photos.core.CatalogAccess
+import com.luma.photos.core.MediaKind
+import com.luma.photos.core.Outcome
+import com.luma.photos.core.ProviderSnapshot
+import com.luma.photos.core.TimelineLevel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.ZoneId
+import kotlin.system.measureNanoTime
+
+@RunWith(AndroidJUnit4::class)
+class CatalogDurabilityTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val volume = "external_primary"
+    private val access = CatalogAccess(AccessKind.FULL, AccessKind.DENIED)
+
+    @get:Rule
+    val migration = MigrationTestHelper(instrumentation, CatalogDatabase::class.java)
+
+    @Test
+    fun migrationPreservesCatalogCheckpointAndStagedWork() {
+        val name = "catalog-migration.db"
+        try {
+            migration.createDatabase(name, 1).use { old ->
+                old.execSQL("INSERT INTO media VALUES ('external_primary', 5, 0, 10, 'v1', 3, 2, 1, 100, NULL, 0)")
+                old.execSQL("INSERT INTO sync_checkpoint VALUES ('external_primary', 0, 'v1', 3)")
+                old.execSQL("INSERT INTO scan_stage VALUES ('external_primary', 6, 0, 15, 4, 4, 1, 100, 1, 0)")
+            }
+            migration.runMigrationsAndValidate(name, 2, true, CatalogDatabase.migration1To2).use { migrated ->
+                migrated.query("SELECT rowId, providerEpoch, generation FROM media").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(5L, it.getLong(0))
+                    assertEquals("v1", it.getString(1))
+                    assertEquals(3L, it.getLong(2))
+                }
+                migrated.query("SELECT generation FROM sync_checkpoint").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(3L, it.getLong(0))
+                }
+                migrated.query("SELECT rowId FROM scan_stage").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(6L, it.getLong(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun reopeningDiscardsInterruptedStageAndPreservesCommittedCheckpoint() =
+        runBlocking {
+            val name = "catalog-restart.db"
+            try {
+                withDatabase(name) { writer ->
+                    val sync = CatalogSynchronizer(writer, SyntheticProvider(1)) { access }
+                    assertTrue(sync.synchronize(access, "old") { true } is Outcome.Ok)
+                    writer.sync().stage(listOf(staged(999, 0)))
+                }
+                withDatabase(name) { recovered ->
+                    assertEquals(1L, recovered.sync().checkpoint(volume, IMAGE_KIND)?.generation)
+                    val outcome =
+                        CatalogSynchronizer(recovered, SyntheticProvider(2)) { access }
+                            .synchronize(access, "new") { true } as Outcome.Ok
+                    val query = TimelineQuery(outcome.value).page(Direction.OLDER, null, false, 10)
+                    val rows = recovered.timeline().rows(query)
+                    assertEquals(listOf(2L, 1L), rows.map { it.rowId })
+                    assertEquals(2L, recovered.sync().checkpoint(volume, IMAGE_KIND)?.generation)
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
+        }
+
+    @Test
+    fun syntheticCatalogsScaleFromThirtyToOneHundredThousand() =
+        runBlocking {
+            for (size in listOf(30_000, 50_000, 100_000)) measure(size)
+        }
+
+    private suspend fun measure(size: Int) {
+        val name = "catalog-benchmark.db"
+        try {
+            var syncNs: Long
+            var deepP95Us: Long
+            var groupedUs: Long
+            withDatabase(name) { db ->
+                val provider = SyntheticProvider(size)
+                val sync = CatalogSynchronizer(db, provider) { access }
+                var result: Outcome<CatalogView>
+                syncNs = measureNanoTime { result = sync.synchronize(access, "measure") { true } }
+                val view = (result as Outcome.Ok).value
+                assertTrue(provider.maxBatch <= 256)
+                val query = TimelineQuery(view)
+                val zone = ZoneId.of("America/New_York")
+                val source = CatalogPagingSource(db, query, TimelineLevel.ALL_PHOTOS, zone)
+                val anchorRow = staged(size.toLong() / 8, size)
+                val anchorQuery = query.edge(anchorRow.capturedMs, Direction.OLDER, true)
+                val anchor = db.timeline().rows(anchorQuery).single().item().position
+                val params = PagingSource.LoadParams.Refresh(anchor, 120, false)
+                assertEquals(120, (source.load(params) as PagingSource.LoadResult.Page).data.size)
+                deepP95Us =
+                    List(20) {
+                        measureNanoTime {
+                            val page = source.load(params) as PagingSource.LoadResult.Page
+                            assertEquals(anchor, page.data.first().media.position)
+                        } / 1000L
+                    }.sorted()[18]
+                val grouped = CatalogPagingSource(db, query, TimelineLevel.DAYS, zone)
+                groupedUs = measureNanoTime {
+                    val request = PagingSource.LoadParams.Refresh<com.luma.photos.core.TimelinePosition>(null, 60, false)
+                    val page = grouped.load(request) as PagingSource.LoadResult.Page
+                    assertTrue(page.data.size in 1..60)
+                    assertTrue(page.data.all { it.count > 0 })
+                } / 1000L
+                db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
+            }
+            val bytes = context.getDatabasePath(name).length()
+            assertTrue(bytes > 0)
+            val rowsPerSecond = size * 1_000_000_000L / syncNs.coerceAtLeast(1)
+            Log.i(
+                "LumaCatalogBenchmark",
+                "P1_METRIC count=$size sync_rows_per_second=$rowsPerSecond " +
+                    "db_bytes=$bytes deep_page_p95_us=$deepP95Us day_page_us=$groupedUs",
+            )
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private suspend fun withDatabase(
+        name: String,
+        block: suspend (CatalogDatabase) -> Unit,
+    ) {
+        val database = Room.databaseBuilder(context, CatalogDatabase::class.java, name).build()
+        try {
+            block(database)
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun staged(
+        id: Long,
+        count: Int,
+    ) = StagedRow(
+        volume, id, IMAGE_KIND, 1_700_000_000_000L + id * 60_000, id.coerceAtMost(count.toLong()), id, id, 1024, true,
+    )
+
+    private inner class SyntheticProvider(private val size: Int) : CatalogProvider {
+        var maxBatch = 0
+            private set
+
+        override suspend fun volumes() = setOf(volume)
+
+        override suspend fun snapshot(volume: String) = ProviderSnapshot("synthetic-provider", size.toLong())
+
+        override suspend fun scan(
+            scan: ProviderScan,
+            consume: suspend (List<StagedRow>) -> Unit,
+        ) {
+            if (scan.kind != MediaKind.IMAGE) return
+            val first = (scan.delta?.after ?: 0) + 1
+            val last = scan.delta?.through ?: size.toLong()
+            var next = first
+            while (next <= last) {
+                val through = minOf(next + 255, last)
+                val batch = (next..through).map { staged(it, size).copy(detailed = !scan.idsOnly) }
+                maxBatch = maxOf(maxBatch, batch.size)
+                consume(batch)
+                next = through + 1
+            }
+        }
+    }
+}

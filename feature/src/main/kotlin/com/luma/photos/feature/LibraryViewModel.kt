@@ -1,0 +1,112 @@
+package com.luma.photos.feature
+
+import android.graphics.Bitmap
+import android.os.Bundle
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.paging.PagingData
+import com.luma.photos.core.AccessScope
+import com.luma.photos.core.CatalogAccess
+import com.luma.photos.core.Failure
+import com.luma.photos.core.MediaId
+import com.luma.photos.core.ThumbnailProvider
+import com.luma.photos.core.ThumbnailRequest
+import com.luma.photos.core.TimelineEntry
+import com.luma.photos.core.TimelineLevel
+import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.time.ZoneId
+
+sealed interface LibraryAccess {
+    data object Indexing : LibraryAccess
+
+    data object Denied : LibraryAccess
+
+    data class Available(val scope: AccessScope, val grants: CatalogAccess) : LibraryAccess
+
+    data class Failed(val reason: Failure) : LibraryAccess
+}
+
+interface LibrarySession : ThumbnailProvider<Bitmap> {
+    val access: StateFlow<LibraryAccess>
+
+    suspend fun whileVisible()
+
+    fun refresh(hide: Boolean)
+
+    fun timeline(
+        access: LibraryAccess.Available,
+        level: TimelineLevel,
+        zone: ZoneId,
+        anchor: TimelinePosition?,
+    ): Flow<PagingData<TimelineEntry>>
+}
+
+class LibraryViewModel(
+    private val session: LibrarySession,
+    private val savedState: SavedStateHandle,
+) : ViewModel() {
+    val access = session.access
+    private val initialLevel = savedState.get<String>("level")?.let(TimelineLevel::valueOf) ?: TimelineLevel.ALL_PHOTOS
+    private val mutableLevel = MutableStateFlow(initialLevel)
+    val level: StateFlow<TimelineLevel> = mutableLevel
+    private val previewPermit = Semaphore(1)
+    private var anchor = savedState.get<Bundle>("anchor")?.toPosition()
+    private var offset = savedState.get<Float>("offset") ?: 0f
+
+    fun setLevel(value: TimelineLevel) {
+        savedState["level"] = value.name
+        mutableLevel.value = value
+    }
+
+    fun rememberViewport(
+        entry: TimelineEntry,
+        fraction: Float,
+    ) {
+        val time = anchor?.capturedMs
+        val range = entry.range
+        if (time == null || range == null || time !in range.startMs until range.endExclusiveMs) {
+            anchor = entry.media.position
+            savedState["anchor"] =
+                Bundle().apply {
+                    putString("volume", entry.media.position.id.volume)
+                    putLong("row", entry.media.position.id.rowId)
+                    putLong("date", entry.media.position.capturedMs)
+                    putString("epoch", entry.media.position.providerEpoch)
+                    putLong("incarnation", entry.media.position.incarnation)
+                }
+        }
+        offset = fraction.coerceIn(0f, 1f)
+        savedState["offset"] = offset
+    }
+
+    fun viewportFraction(): Float = offset
+
+    fun timeline(
+        state: LibraryAccess.Available,
+        level: TimelineLevel,
+        zone: ZoneId,
+    ) = session.timeline(state, level, zone, anchor)
+
+    val previews =
+        object : ThumbnailProvider<Bitmap> {
+            override suspend fun load(request: ThumbnailRequest) = previewPermit.withPermit { session.load(request) }
+        }
+
+    suspend fun whileVisible() = session.whileVisible()
+
+    fun retry() = session.refresh(hide = false)
+
+    fun permissionChanged() = session.refresh(hide = true)
+
+    private fun Bundle.toPosition(): TimelinePosition? {
+        val volume = getString("volume")
+        val epoch = getString("epoch")
+        if (volume == null || epoch == null) return null
+        return TimelinePosition(MediaId(volume, getLong("row")), getLong("date"), epoch, getLong("incarnation"))
+    }
+}

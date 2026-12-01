@@ -27,6 +27,13 @@ for flavor in baseline nativeProbe coilProbe aiRuntime aiOcr aiDetection aiEmbed
     "$build_tools/zipalign" -c -P 16 4 "$apk"
     if [[ "$flavor" == baseline ]]; then
         python3 tools/p0_fixture_integrity.py "$apk" --baseline
+        for expected in READ_EXTERNAL_STORAGE READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED; do
+            grep -Fq "uses-permission: name='android.permission.$expected'" <<< "$permissions"
+        done
+        if grep -Eq 'android.permission.(MANAGE_EXTERNAL_STORAGE|ACCESS_MEDIA_LOCATION|WRITE_EXTERNAL_STORAGE)' <<< "$permissions"; then
+            echo "Unexpected broad media permission in $filename" >&2
+            exit 1
+        fi
     elif [[ "$flavor" == nativeProbe || "$flavor" == coilProbe ]]; then
         manifest=$(python3 tools/p0_fixture_integrity.py "$apk")
         [[ -z "$fixture_manifest" || "$manifest" == "$fixture_manifest" ]]
@@ -38,5 +45,5 @@ for flavor in baseline nativeProbe coilProbe aiRuntime aiOcr aiDetection aiEmbed
         exit 1
     fi
     python3 tools/p0_ai_packaging.py "$flavor" "$apk"
-    printf '%s %s bytes\n' "$filename" "$bytes"
+    printf '%s %s bytes SHA-256 %s\n' "$filename" "$bytes" "$(sha256sum "$apk" | cut -d ' ' -f 1)"
 done

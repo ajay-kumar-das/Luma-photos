@@ -18,18 +18,20 @@ object TimelineBuckets {
         level: TimelineLevel,
         zone: ZoneId,
     ): TimelineRange? {
+        if (level == TimelineLevel.ALL_PHOTOS) return null
         val date = Instant.ofEpochMilli(capturedMs).atZone(zone).toLocalDate()
-        val start = when (level) {
-            TimelineLevel.YEARS -> LocalDate.of(date.year, 1, 1)
-            TimelineLevel.MONTHS -> date.withDayOfMonth(1)
-            TimelineLevel.DAYS -> date
-            TimelineLevel.ALL_PHOTOS -> return null
-        }
-        val end = when (level) {
-            TimelineLevel.YEARS -> start.plusYears(1)
-            TimelineLevel.MONTHS -> start.plusMonths(1)
-            else -> start.plusDays(1)
-        }
+        val start =
+            when (level) {
+                TimelineLevel.YEARS -> LocalDate.of(date.year, 1, 1)
+                TimelineLevel.MONTHS -> date.withDayOfMonth(1)
+                else -> date
+            }
+        val end =
+            when (level) {
+                TimelineLevel.YEARS -> start.plusYears(1)
+                TimelineLevel.MONTHS -> start.plusMonths(1)
+                else -> start.plusDays(1)
+            }
         return TimelineRange(
             start.atStartOfDay(zone).toInstant().toEpochMilli(),
             end.atStartOfDay(zone).toInstant().toEpochMilli(),
