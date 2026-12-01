@@ -1,0 +1,25 @@
+[versions]
+agp = "8.9.2"
+kotlin = "2.1.20"
+compose = "2025.04.01"
+activity = "1.10.1"
+junit = "4.13.2"
+coroutines = "1.10.2"
+kover = "0.9.1"
+coil = "3.1.0"
+onnx = "1.23.2"
+[plugins]
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+[libraries]
+onnx-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnx" }
+coil-core = { module = "io.coil-kt.coil3:coil-core", version.ref = "coil" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+junit = { module = "junit:junit", version.ref = "junit" }

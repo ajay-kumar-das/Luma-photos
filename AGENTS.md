@@ -3,3 +3,8 @@ Read all docs before implementation. Kotlin native Android, Compose-first, pragm
 Mandatory engineering standards: docs/ENGINEERING.md. Apply its review checklist and definition of done to every change.
 
 Extensibility is mandatory: prefer localized additive changes through stable typed capability contracts, explicit registration, compatible schema evolution and shared contract tests. Review change locality and incremental resource cost; no speculative plugin frameworks or eager feature initialization.
+
+## Review and integration protocol
+Work in cohesive phase-scoped PRs. Inspect the entire diff against main, including correctness, SOLID, extensibility, security, concurrency, cancellation, resource ownership, dependency boundaries, tests and documentation. Resolve critical/high findings before merge; resolve medium findings or document explicit accepted risk. Run required CI on the exact final SHA and inspect failures; repeat fixes and review. Self-review is not independent approval. Do not claim measured performance without physical evidence. Do not merge draft or failing PRs. Start the next dependent phase from merged main only. Independent parallel work is optional. Stop only for genuine unavailable capabilities, required user decisions, or completion; report exact blockers and evidence.
+
+For Phase 0 offline AI work, use the isolated AI flavors and the [offline feasibility report](docs/P0-AI.md). Verify bundled models, runtime integrity, actual Android inference, packaged permissions, and complete APK size before requesting review. Keep physical measurements tracked separately.
