@@ -5,11 +5,14 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.MediaStore
+import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.luma.photos.core.AccessKind
+import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.Failure
-import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
+import com.luma.photos.core.TimelinePosition
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -55,9 +58,9 @@ class MediaStoreAdapterTest {
                 } finally {
                     bitmap.recycle()
                 }
-                assertTrue(find(id).hidden)
+                assertTrue(adapter.provider.requireFixture(primary, id).hidden)
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                val row = find(id)
+                val row = adapter.provider.requireFixture(primary, id)
                 assertFalse(row.hidden)
                 assertTrue(row.bytes > 0)
                 val snapshot = adapter.provider.snapshot(primary)
@@ -68,12 +71,14 @@ class MediaStoreAdapterTest {
                         row.incarnation, row.modifiedSeconds, row.bytes, null, row.hidden,
                     ).item().summary.ref
                 assertEquals(Outcome.Ok(Unit), adapter.authorize(ref))
+                val position = TimelinePosition(ref.id, row.capturedMs, snapshot.version, row.incarnation)
+                verifyCatalog(position)
                 val stale = ref.copy(revision = ref.revision.copy(bytes = row.bytes + 1))
                 assertEquals(Outcome.Error(Failure.STALE), adapter.authorize(stale))
                 if (Build.VERSION.SDK_INT >= 30) {
                     val trash = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
                     resolver.update(uri, trash, null, null)
-                    assertTrue(find(id).hidden)
+                    assertTrue(adapter.provider.requireFixture(primary, id).hidden)
                 }
             } finally {
                 resolver.delete(uri, null, null)
@@ -105,11 +110,16 @@ class MediaStoreAdapterTest {
             }
         }
 
-    private suspend fun find(id: Long): StagedRow {
-        var found: StagedRow? = null
-        adapter.provider.scan(ProviderScan(primary, MediaKind.IMAGE)) { rows ->
-            if (found == null) found = rows.firstOrNull { it.rowId == id }
+    private suspend fun verifyCatalog(position: TimelinePosition) {
+        val database = Room.inMemoryDatabaseBuilder(context, CatalogDatabase::class.java).build()
+        try {
+            val scope = CatalogAccess(AccessKind.FULL, AccessKind.DENIED)
+            val sync = CatalogSynchronizer(database, adapter.provider) { scope }
+            val view = (sync.synchronize(scope, "fixture") { true } as Outcome.Ok).value
+            val rows = database.timeline().rows(TimelineQuery(view).exact(position))
+            assertEquals(position, rows.single().item().position)
+        } finally {
+            database.close()
         }
-        return checkNotNull(found)
     }
 }

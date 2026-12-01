@@ -94,10 +94,10 @@ class CatalogSynchronizer internal constructor(
         stage: suspend (List<StagedRow>) -> Unit,
     ): List<PendingScan> =
         buildList {
+            val grantedKinds = MediaKind.entries.filter { access.forKind(it) != AccessKind.DENIED }
             for ((volume, snapshot) in snapshots) {
-                for (kind in MediaKind.entries) {
+                for (kind in grantedKinds) {
                     val grant = access.forKind(kind)
-                    if (grant == AccessKind.DENIED) continue
                     val previous = dao.checkpoint(volume, kind.code)?.snapshot()
                     val plan = requireNotNull(SyncPlan.choose(grant, previous, snapshot))
                     if (plan == SyncPlan.Unchanged) continue

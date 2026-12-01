@@ -58,11 +58,12 @@ class CatalogIntegrationTest {
     fun deltaDetectsInsertsUpdatesDeletesAndCrossVolumeIdCollisions() =
         runBlocking {
             provider.rows = listOf(row(primary, 1), row(primary, 2), row(card, 1))
-            assertEquals(listOf(card to 1L, primary to 2L, primary to 1L), keys(ready()))
+            assertEquals(1L, provider.requireFixture(primary, 1).rowId)
+            assertEquals(listOf(primary to 2L, primary to 1L, card to 1L), keys(ready()))
             provider.generation = 2
             provider.rows = listOf(row(primary, 1, 2, captured = 20), row(primary, 3, 2), row(card, 1))
             val result = ready()
-            assertEquals(listOf(primary to 1L, card to 1L, primary to 3L), keys(result))
+            assertEquals(listOf(primary to 1L, primary to 3L, card to 1L), keys(result))
             assertEquals(2L, database.sync().checkpoint(primary, IMAGE_KIND)?.generation)
             assertTrue(provider.scans.any { it.idsOnly })
             assertTrue(provider.scans.any { it.delta?.after == 1L && it.delta.through == 2L })
@@ -197,7 +198,7 @@ class CatalogIntegrationTest {
             val append = PagingSource.LoadParams.Append(checkNotNull(first.nextKey), 2, false)
             val second = source.load(append) as PagingSource.LoadResult.Page
             assertEquals(
-                listOf(card to 1L, primary to 2L, primary to 1L, card to 2L),
+                listOf(primary to 2L, primary to 1L, card to 1L, card to 2L),
                 (first.data + second.data).map {
                     it.media.position.id.volume to it.media.position.id.rowId
                 },
@@ -213,7 +214,7 @@ class CatalogIntegrationTest {
                         .load(PagingSource.LoadParams.Refresh(null, 5, false)) as PagingSource.LoadResult.Page
                 val expected = if (level == TimelineLevel.DAYS) listOf(3, 1) else listOf(4)
                 assertEquals(expected, grouped.data.map { it.count })
-                assertEquals(card, grouped.data.first().media.position.id.volume)
+                assertEquals(primary, grouped.data.first().media.position.id.volume)
                 val entry = grouped.data.first()
                 assertEquals(entry.count, TimelineRepository(database).count(view, checkNotNull(entry.range)))
             }

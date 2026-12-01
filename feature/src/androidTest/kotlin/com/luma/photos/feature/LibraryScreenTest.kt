@@ -11,6 +11,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.luma.photos.core.AccessKind
@@ -29,6 +31,7 @@ import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
 import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -126,15 +129,13 @@ class LibraryScreenTest {
             level: TimelineLevel,
             zone: ZoneId,
             anchor: TimelinePosition?,
-        ) = flowOf(
-            PagingData.from(
-                if (entries) {
-                    listOf(TimelineEntry(item, TimelineBuckets.range(item.summary.capturedMs, level, zone)))
-                } else {
-                    emptyList()
-                },
-            ),
-        )
-            .also { requestedAnchor = anchor }
+        ): Flow<PagingData<TimelineEntry>> {
+            requestedAnchor = anchor
+            val range = TimelineBuckets.range(item.summary.capturedMs, level, zone)
+            val data = if (entries) listOf(TimelineEntry(item, range)) else emptyList()
+            val finished = LoadState.NotLoading(endOfPaginationReached = true)
+            val states = LoadStates(LoadState.NotLoading(false), finished, finished)
+            return flowOf(PagingData.from(data, sourceLoadStates = states))
+        }
     }
 }

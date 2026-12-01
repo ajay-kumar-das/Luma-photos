@@ -102,7 +102,7 @@ class CatalogDurabilityTest {
         }
 
     @Test
-    fun sustainedPagingDropsDistantPagesAndRetainsContiguousKeys() =
+    fun sustainedPagingDropsDistantPagesAndRetainsContiguousKeys(): Unit =
         runBlocking {
             val name = "catalog-page-retention.db"
             try {
