@@ -145,6 +145,7 @@ class CatalogDurabilityTest {
             val collection = launch { timeline.collectLatest { presenter.collectFrom(it) } }
             try {
                 presenter.loadStateFlow.filterNotNull().first { it.refresh is LoadState.NotLoading }
+
                 fun tailKey(): Long = checkNotNull(presenter.peek(presenter.size - 1)).media.position.id.rowId
                 while (tailKey() > 500) {
                     val before = tailKey()
