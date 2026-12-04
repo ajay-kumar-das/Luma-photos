@@ -69,7 +69,9 @@ class LibraryViewModel(
     fun rememberViewport(
         entry: TimelineEntry,
         fraction: Float,
+        sourceLevel: TimelineLevel = mutableLevel.value,
     ) {
+        if (sourceLevel != mutableLevel.value) return
         val previous = anchor
         val range = entry.range
         val resolved = entry.anchorResolution?.takeIf { it.requested == previous }?.resolved

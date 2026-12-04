@@ -3,6 +3,10 @@ package com.luma.photos.feature
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +34,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +64,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -130,7 +138,19 @@ private fun timelineGrid(
     val timeline = remember { viewModel.timeline(access, level, zone) }
     val items = timeline.collectAsLazyPagingItems()
     val grid = rememberLazyGridState()
-    rememberViewport(viewModel, grid, items)
+    rememberViewport(viewModel, grid, items, level)
+    val pinchStep: (TimelineLevel, Offset) -> Unit = remember(viewModel, grid, items) {
+        { next, focal ->
+            val hit = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                focal.x >= item.offset.x && focal.x < item.offset.x + item.size.width &&
+                    focal.y >= item.offset.y && focal.y < item.offset.y + item.size.height
+            }
+            val entry = hit?.let { items.itemSnapshotList.getOrNull(it.index) }
+            // Keep the last viewport anchor when the centroid hits padding or an unloaded cell.
+            if (entry != null) viewModel.rememberViewport(entry, 0f)
+            viewModel.setLevel(next)
+        }
+    }
 
     when {
         items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -145,6 +165,7 @@ private fun timelineGrid(
                         if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
                     ),
                 state = grid,
+                modifier = Modifier.timelinePinch(level, pinchStep),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -158,11 +179,50 @@ private fun timelineGrid(
     }
 }
 
+/**
+ * Only two-finger motion is intercepted. Commit at most one level per gesture so
+ * jitter at a boundary never oscillates between timeline modes. Initial pass
+ * claims a pinch before the grid handles that movement, leaving single-finger
+ * scroll events and initial two-finger jitter untouched.
+ */
+private fun Modifier.timelinePinch(
+    level: TimelineLevel,
+    onStep: (TimelineLevel, Offset) -> Unit,
+): Modifier =
+    pointerInput(level, onStep) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var accumulated = 1f
+            var intercepted = false
+            var committed = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val stable = event.changes.count { it.pressed && it.previousPressed }
+                if (stable >= 2) {
+                    val centroid = event.calculateCentroid(useCurrent = true)
+                    accumulated *= event.calculateZoom()
+                    if (abs(accumulated - 1f) >= PINCH_INTERCEPT) intercepted = true
+                    if (intercepted) event.changes.forEach { it.consume() }
+                    if (!committed) {
+                        val next = timelinePinchTarget(level, accumulated)
+                        if (next != null) {
+                            committed = true
+                            onStep(next, centroid)
+                        }
+                    }
+                } else if (!intercepted) {
+                    accumulated = 1f
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+
 @Composable
 private fun rememberViewport(
     viewModel: LibraryViewModel,
     grid: LazyGridState,
     items: LazyPagingItems<TimelineEntry>,
+    level: TimelineLevel,
 ) {
     val restoreFraction = remember { viewModel.viewportFraction() }
     val latestItems by rememberUpdatedState(items)
@@ -176,7 +236,7 @@ private fun rememberViewport(
             val height = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.height ?: 0
             val entry = latestItems.itemSnapshotList.getOrNull(index)
             if (height == 0 || entry == null) null else entry to grid.firstVisibleItemScrollOffset.toFloat() / height
-        }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction) }
+        }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction, level) }
     }
 }
 
@@ -246,6 +306,7 @@ private fun libraryStatus(
     }
 }
 
+private const val PINCH_INTERCEPT = 0.08f
 private const val PHOTO_CELL_DP = 96
 private const val GROUP_CELL_DP = 140
 private const val PREVIEW_DIMENSION = 128
