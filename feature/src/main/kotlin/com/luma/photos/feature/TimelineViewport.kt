@@ -41,7 +41,10 @@ internal fun rememberViewport(
         }
         snapshotFlow { visibleViewport(grid, latestItems, restoring, level) }
             .filterNotNull()
-            .collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction, level) }
+            .collect { (entry, fraction) ->
+                viewModel.rememberViewport(entry, fraction, level)
+                if (restoring != null) restoring = viewModel.viewportPosition()
+            }
     }
 }
 

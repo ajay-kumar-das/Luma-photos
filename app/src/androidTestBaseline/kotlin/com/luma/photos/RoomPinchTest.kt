@@ -3,6 +3,7 @@ package com.luma.photos
 import android.util.Log
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -13,11 +14,11 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
 import androidx.paging.PagingData
-import androidx.paging.map
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
@@ -41,7 +42,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -157,7 +157,13 @@ class RoomPinchTest {
             pinchTile(label, expand = true)
             assertEquals("Pinch at $label", focal, session.requested.get())
         }
+        val restored = compose.visibleTile(photo).fetchSemanticsNode().boundsInRoot
+        val grid = compose.onNode(hasScrollAction())
+        assertEquals(grid.fetchSemanticsNode().boundsInRoot.top, restored.top, 1f)
+        // The higher ID precedes the restored photo and can be one row above the viewport.
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -restored.height) }
         assertTieOrder(video, photo)
+        Log.i("LumaCatalogBenchmark", "100000 rows: Years/Months/Days round trip restored tied photo 50001")
     }
 
     private fun pinchTile(
@@ -246,18 +252,7 @@ class RoomPinchTest {
                 epoch = access.scope.epoch
                 if (level == TimelineLevel.DAYS) release.await()
                 val view = CatalogView(access.grants, setOf("external"), "selected")
-                val pager =
-                    repository.timeline(view, level, zone, {
-                        anchor().also { Log.i("LumaCatalogBenchmark", "$level query: ${it?.id?.rowId}") }
-                    }) { this@RoomSession.access.value == access }
-                emitAll(
-                    pager.map { page ->
-                        page.map { entry ->
-                            entry.anchorResolution?.let { Log.i("LumaCatalogBenchmark", "$level resolution: $it") }
-                            entry
-                        }
-                    },
-                )
+                emitAll(repository.timeline(view, level, zone, anchor) { this@RoomSession.access.value == access })
             }
 
         override suspend fun whileVisible() = Unit
