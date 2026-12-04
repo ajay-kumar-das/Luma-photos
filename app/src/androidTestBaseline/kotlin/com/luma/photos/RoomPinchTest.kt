@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
 import androidx.paging.PagingData
+import androidx.paging.map
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -149,11 +151,11 @@ class RoomPinchTest {
         assertEquals(TIE_PHOTO_ID, focal?.id?.rowId)
         for (label in listOf(day, month)) {
             pinchTile(label, expand = false)
-            assertEquals(focal, session.requested.get())
+            assertEquals("Pinch at $label", focal, session.requested.get())
         }
         for (label in listOf(year, month, day)) {
             pinchTile(label, expand = true)
-            assertEquals(focal, session.requested.get())
+            assertEquals("Pinch at $label", focal, session.requested.get())
         }
         assertTieOrder(video, photo)
     }
@@ -244,7 +246,18 @@ class RoomPinchTest {
                 epoch = access.scope.epoch
                 if (level == TimelineLevel.DAYS) release.await()
                 val view = CatalogView(access.grants, setOf("external"), "selected")
-                emitAll(repository.timeline(view, level, zone, anchor) { this@RoomSession.access.value == access })
+                val pager =
+                    repository.timeline(view, level, zone, {
+                        anchor().also { Log.i("LumaCatalogBenchmark", "$level query: ${it?.id?.rowId}") }
+                    }) { this@RoomSession.access.value == access }
+                emitAll(
+                    pager.map { page ->
+                        page.map { entry ->
+                            entry.anchorResolution?.let { Log.i("LumaCatalogBenchmark", "$level resolution: $it") }
+                            entry
+                        }
+                    },
+                )
             }
 
         override suspend fun whileVisible() = Unit

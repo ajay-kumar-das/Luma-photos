@@ -53,6 +53,7 @@ class LibraryResumeTest {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         val uri = checkNotNull(resolver.insert(collection, values))
+        var removed = false
         try {
             publishRedJpeg(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -67,7 +68,8 @@ class LibraryResumeTest {
                 center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
             }
             scenario.moveToState(Lifecycle.State.CREATED)
-            assertTrue(resolver.delete(uri, null, null) == 1)
+            removed = resolver.delete(uri, null, null) == 1
+            assertTrue(removed)
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 val empty = compose.onAllNodesWithText("No accessible photos or videos.").fetchSemanticsNodes()
@@ -76,7 +78,7 @@ class LibraryResumeTest {
                     compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()
             }
         } finally {
-            resolver.delete(uri, null, null)
+            if (!removed) resolver.delete(uri, null, null)
         }
     }
 

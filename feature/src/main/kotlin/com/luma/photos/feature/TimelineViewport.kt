@@ -39,7 +39,7 @@ internal fun rememberViewport(
             snapshotFlow { grid.isScrollInProgress }.first { it }
             restoring = null
         }
-        snapshotFlow { visibleViewport(grid, latestItems, restoring) }
+        snapshotFlow { visibleViewport(grid, latestItems, restoring, level) }
             .filterNotNull()
             .collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction, level) }
     }
@@ -49,6 +49,7 @@ private fun visibleViewport(
     grid: LazyGridState,
     items: LazyPagingItems<TimelineEntry>,
     restoring: TimelinePosition?,
+    level: TimelineLevel,
 ): Pair<TimelineEntry, Float>? {
     val visible = grid.layoutInfo.visibleItemsInfo
     val snapshot = items.itemSnapshotList
@@ -56,10 +57,14 @@ private fun visibleViewport(
         restoring?.let { target ->
             visible.firstOrNull { tile ->
                 val entry = snapshot.getOrNull(tile.index)
-                entry?.anchorResolution?.requested == target || entry?.media?.position == target
+                val range = entry?.range
+                entry?.anchorResolution?.requested == target ||
+                    entry?.media?.position == target ||
+                    (range != null && target.capturedMs in range.startMs until range.endExclusiveMs)
             }
         }
-    val tile = focal ?: visible.firstOrNull { it.index == grid.firstVisibleItemIndex }
+    val useFirst = restoring == null || level == TimelineLevel.ALL_PHOTOS
+    val tile = focal ?: visible.firstOrNull { useFirst && it.index == grid.firstVisibleItemIndex }
     if (tile == null || tile.size.height == 0) return null
     val fraction = (-tile.offset.y).coerceAtLeast(0).toFloat() / tile.size.height
     return snapshot.getOrNull(tile.index)?.let { it to fraction }
