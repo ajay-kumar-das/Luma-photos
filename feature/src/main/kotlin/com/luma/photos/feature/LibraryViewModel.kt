@@ -85,6 +85,8 @@ class LibraryViewModel(
         savedState["offset"] = offset
     }
 
+    internal fun viewportPosition(): TimelinePosition? = anchor
+
     fun viewportFraction(): Float = offset
 
     fun timeline(

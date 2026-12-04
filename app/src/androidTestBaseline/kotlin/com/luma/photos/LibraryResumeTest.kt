@@ -44,12 +44,6 @@ class LibraryResumeTest {
         permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
         val resolver = context.contentResolver
         val instant = Instant.parse("2040-08-17T12:00:00Z")
-        val label =
-            "Photo, " +
-                DateTimeFormatter
-                    .ofLocalizedDate(FormatStyle.MEDIUM)
-                    .withZone(ZoneId.systemDefault())
-                    .format(instant)
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values =
             ContentValues().apply {
@@ -62,6 +56,7 @@ class LibraryResumeTest {
         try {
             publishRedJpeg(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val label = publishedLabel(resolver, uri)
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
@@ -83,6 +78,23 @@ class LibraryResumeTest {
         } finally {
             resolver.delete(uri, null, null)
         }
+    }
+
+    private fun publishedLabel(
+        resolver: ContentResolver,
+        uri: Uri,
+    ): String {
+        val columns = arrayOf(MediaStore.Images.Media.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED)
+        val instant =
+            checkNotNull(resolver.query(uri, columns, null, null, null)).use {
+                check(it.moveToFirst())
+                if (it.getLong(0) > 0) Instant.ofEpochMilli(it.getLong(0)) else Instant.ofEpochSecond(it.getLong(1))
+            }
+        return "Photo, " +
+            DateTimeFormatter
+                .ofLocalizedDate(FormatStyle.MEDIUM)
+                .withZone(ZoneId.systemDefault())
+                .format(instant)
     }
 
     private fun publishRedJpeg(

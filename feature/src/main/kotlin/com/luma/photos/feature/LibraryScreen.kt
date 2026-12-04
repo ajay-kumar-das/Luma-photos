@@ -25,13 +25,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -59,14 +58,11 @@ import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
 fun libraryScreen(
@@ -241,33 +237,6 @@ private fun Modifier.timelinePinch(onStep: (Float, Offset) -> Boolean): Modifier
                 if (intercepted || finished) event.changes.forEach { it.consume() }
             } while (pressed > 0)
         }
-    }
-}
-
-@Composable
-private fun rememberViewport(
-    viewModel: LibraryViewModel,
-    grid: LazyGridState,
-    items: LazyPagingItems<TimelineEntry>,
-    level: TimelineLevel,
-) {
-    val restoreFraction = remember(grid) { viewModel.viewportFraction() }
-    val latestItems by rememberUpdatedState(items)
-    LaunchedEffect(grid) {
-        val first = snapshotFlow { grid.layoutInfo.visibleItemsInfo.firstOrNull() }.filterNotNull().first()
-        if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 && restoreFraction > 0) {
-            grid.scrollToItem(0, (restoreFraction * first.size.height).roundToInt())
-        }
-        snapshotFlow {
-            val index = grid.firstVisibleItemIndex
-            val height =
-                grid.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.index == index }
-                    ?.size
-                    ?.height ?: 0
-            val entry = latestItems.itemSnapshotList.getOrNull(index)
-            if (height == 0 || entry == null) null else entry to grid.firstVisibleItemScrollOffset.toFloat() / height
-        }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction, level) }
     }
 }
 
