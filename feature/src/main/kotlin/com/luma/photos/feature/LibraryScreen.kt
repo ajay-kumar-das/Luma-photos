@@ -142,7 +142,7 @@ private fun timelineGrid(
     rememberViewport(viewModel, grid, items, level)
     val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
     val pinchStep: (Float, Offset) -> Boolean = { scale, focal ->
-        timelinePinchTarget(level, scale)?.let { next ->
+        timelinePinchTarget(level, scale)?.takeIf { items.itemCount > 0 && items.loadState.refresh !is LoadState.Error }?.let { next ->
             closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
             viewModel.setLevel(next)
             true
@@ -200,10 +200,8 @@ private fun closestFocalEntry(
 }
 
 /**
- * Only two-finger motion is intercepted. Commit at most one level per gesture so
- * jitter at a boundary never oscillates between timeline modes. Initial pass
- * claims a pinch before the grid handles that movement, leaving single-finger
- * scroll events and initial two-finger jitter untouched.
+ * Track one pair until release. An extra contact or a lifted member ends recognition.
+ * After interception, drain the remaining contacts before admitting another gesture.
  */
 @Composable
 private fun Modifier.timelinePinch(onStep: (Float, Offset) -> Boolean): Modifier {
@@ -247,7 +245,11 @@ private fun rememberViewport(
         }
         snapshotFlow {
             val index = grid.firstVisibleItemIndex
-            val height = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.height ?: 0
+            val height =
+                grid.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == index }
+                    ?.size
+                    ?.height ?: 0
             val entry = latestItems.itemSnapshotList.getOrNull(index)
             if (height == 0 || entry == null) null else entry to grid.firstVisibleItemScrollOffset.toFloat() / height
         }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction, level) }
@@ -283,8 +285,10 @@ private fun timelineTile(
             if (item.kind == MediaKind.VIDEO) {
                 Text(
                     stringResource(R.string.library_video_mark),
-                    Modifier.align(Alignment.BottomEnd)
-                        .background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp),
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 4.dp),
                 )
             }
         }

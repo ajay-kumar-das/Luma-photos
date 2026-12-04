@@ -228,15 +228,17 @@ class LibraryScreenTest {
             )
 
         fun populateDays() {
-            photos = List(80) { index ->
-                val summary = item.summary
-                item.copy(
-                    summary = summary.copy(
-                        capturedMs = summary.capturedMs - index * 86_400_000L,
-                        ref = summary.ref.copy(id = summary.ref.id.copy(rowId = index + 1L)),
-                    ),
-                )
-            }
+            photos =
+                List(80) { index ->
+                    val summary = item.summary
+                    item.copy(
+                        summary =
+                            summary.copy(
+                                capturedMs = summary.capturedMs - index * 86_400_000L,
+                                ref = summary.ref.copy(id = summary.ref.id.copy(rowId = index + 1L)),
+                            ),
+                    )
+                }
         }
 
         override suspend fun whileVisible() = Unit
@@ -254,9 +256,10 @@ class LibraryScreenTest {
             requestedAnchor = anchor()
             val catalog = photos.ifEmpty { listOf(item) }
             val start = catalog.indexOfFirst { it.position == requestedAnchor }.coerceAtLeast(0)
-            val data = catalog.drop(start).filter { entries }.map { media ->
-                TimelineEntry(media, TimelineBuckets.range(media.summary.capturedMs, level, zone))
-            }
+            val data =
+                catalog.drop(start).filter { entries }.map { media ->
+                    TimelineEntry(media, TimelineBuckets.range(media.summary.capturedMs, level, zone))
+                }
             val finished = LoadState.NotLoading(endOfPaginationReached = true)
             val states = LoadStates(LoadState.NotLoading(false), finished, finished)
             return flowOf(PagingData.from(data, sourceLoadStates = states))
