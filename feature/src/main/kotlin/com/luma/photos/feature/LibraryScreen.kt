@@ -143,12 +143,14 @@ private fun timelineGrid(
     val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
     val pinchStep: (Float, Offset) -> Boolean = { scale, focal ->
         val next = timelinePinchTarget(level, scale)
-        val available = items.itemCount > 0 && items.loadState.refresh !is LoadState.Error
-        if (next != null && available) {
-            closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
-            viewModel.setLevel(next)
+        if (next != null && items.loadState.refresh is LoadState.NotLoading) {
+            closestFocalEntry(grid, items, focal, gapPx)?.let { entry ->
+                viewModel.rememberViewport(entry, 0f, level)
+                viewModel.setLevel(next)
+            }
         }
-        next != null && available
+        // A threshold crossing ends recognition even when the centroid misses loaded media.
+        next != null
     }
 
     Box(Modifier.fillMaxSize().timelinePinch(pinchStep)) {
