@@ -1,0 +1,124 @@
+package com.luma.photos
+
+import android.Manifest.permission.READ_EXTERNAL_STORAGE
+import android.Manifest.permission.READ_MEDIA_IMAGES
+import android.Manifest.permission.READ_MEDIA_VIDEO
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+class LibraryResumeTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun resumeWithPlatformGrantRendersPublishedJpegAndReconcilesRemovalOnNextResume() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.CREATED)
+        val permissions =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
+            } else {
+                listOf(READ_EXTERNAL_STORAGE)
+            }
+        permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
+        val resolver = context.contentResolver
+        val instant = Instant.parse("2040-08-17T12:00:00Z")
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values =
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "luma-resume.jpg")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.DATE_TAKEN, instant.toEpochMilli())
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        val uri = checkNotNull(resolver.insert(collection, values))
+        var removed = false
+        try {
+            publishRedJpeg(resolver, uri)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val label = publishedLabel(resolver, uri)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+                val center = pixels[pixels.width / 2, pixels.height / 2]
+                center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            removed = resolver.delete(uri, null, null) == 1
+            assertTrue(removed)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                val empty = compose.onAllNodesWithText("No accessible photos or videos.").fetchSemanticsNodes()
+                val photos = compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes()
+                (empty.isNotEmpty() || photos.isNotEmpty()) &&
+                    compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            if (!removed) resolver.delete(uri, null, null)
+        }
+    }
+
+    private fun publishedLabel(
+        resolver: ContentResolver,
+        uri: Uri,
+    ): String {
+        val columns = arrayOf(MediaStore.Images.Media.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED)
+        val instant =
+            checkNotNull(resolver.query(uri, columns, null, null, null)).use {
+                check(it.moveToFirst())
+                if (it.getLong(0) > 0) Instant.ofEpochMilli(it.getLong(0)) else Instant.ofEpochSecond(it.getLong(1))
+            }
+        return "Photo, " +
+            DateTimeFormatter
+                .ofLocalizedDate(FormatStyle.MEDIUM)
+                .withZone(ZoneId.systemDefault())
+                .format(instant)
+    }
+
+    private fun publishRedJpeg(
+        resolver: ContentResolver,
+        uri: Uri,
+    ) {
+        val bitmap = Bitmap.createBitmap(FIXTURE_SIZE, FIXTURE_SIZE, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(android.graphics.Color.RED)
+            checkNotNull(resolver.openOutputStream(uri)).use {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private companion object {
+        const val LOAD_TIMEOUT_MS = 30_000L
+        const val JPEG_QUALITY = 90
+        const val FIXTURE_SIZE = 64
+        const val COLOR_HIGH = 0.8f
+        const val COLOR_LOW = 0.2f
+    }
+}

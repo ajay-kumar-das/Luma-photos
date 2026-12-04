@@ -3,6 +3,10 @@ package com.luma.photos.feature
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +25,20 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -51,13 +58,11 @@ import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @Composable
 fun libraryScreen(
@@ -87,7 +92,7 @@ fun libraryScreen(
                     Button(onClick = requestPermissions) { Text(stringResource(R.string.library_manage)) }
                 }
                 levelPicker(level, viewModel::setLevel)
-                key(state.scope.epoch, level, zone) { timelineGrid(viewModel, state, level, zone) }
+                key(state.scope.epoch, zone) { timelineGrid(viewModel, state, level, zone) }
             }
         }
     }
@@ -127,56 +132,111 @@ private fun timelineGrid(
     level: TimelineLevel,
     zone: ZoneId,
 ) {
-    val timeline = remember { viewModel.timeline(access, level, zone) }
+    val timeline = remember(level) { viewModel.timeline(access, level, zone) }
     val items = timeline.collectAsLazyPagingItems()
-    val grid = rememberLazyGridState()
-    rememberViewport(viewModel, grid, items)
-
-    when {
-        items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
-            libraryStatus(R.string.library_loading, busy = true)
-        items.loadState.refresh is LoadState.Error ->
-            libraryStatus(R.string.library_failed, R.string.library_retry, items::retry)
-        items.itemCount == 0 -> libraryStatus(R.string.library_empty)
-        else ->
-            LazyVerticalGrid(
-                columns =
-                    GridCells.Adaptive(
-                        if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
-                    ),
-                state = grid,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
-                }
-                if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
-                    item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
-                }
+    val grid = key(level) { rememberLazyGridState() }
+    rememberViewport(viewModel, grid, items, level)
+    val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
+    val pinchStep: (Float, Offset) -> Boolean = { scale, focal ->
+        val next = timelinePinchTarget(level, scale)
+        if (next != null && items.loadState.refresh is LoadState.NotLoading) {
+            closestFocalEntry(grid, items, focal, gapPx)?.let { entry ->
+                viewModel.rememberViewport(entry, 0f, level)
+                viewModel.setLevel(next)
             }
+        }
+        // A threshold crossing ends recognition even when the centroid misses loaded media.
+        next != null
+    }
+
+    Box(Modifier.fillMaxSize().timelinePinch(pinchStep)) {
+        when {
+            items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
+                libraryStatus(R.string.library_loading, busy = true)
+            items.loadState.refresh is LoadState.Error ->
+                libraryStatus(R.string.library_failed, R.string.library_retry, items::retry)
+            items.itemCount == 0 -> libraryStatus(R.string.library_empty)
+            else ->
+                loadedTimelineGrid(grid, items, level) { entry ->
+                    timelineTile(entry, access.scope, level, zone, viewModel.previews)
+                }
+        }
     }
 }
 
 @Composable
-private fun rememberViewport(
-    viewModel: LibraryViewModel,
+private fun loadedTimelineGrid(
     grid: LazyGridState,
     items: LazyPagingItems<TimelineEntry>,
+    level: TimelineLevel,
+    tile: @Composable (TimelineEntry) -> Unit,
 ) {
-    val restoreFraction = remember { viewModel.viewportFraction() }
-    val latestItems by rememberUpdatedState(items)
-    LaunchedEffect(grid) {
-        val first = snapshotFlow { grid.layoutInfo.visibleItemsInfo.firstOrNull() }.filterNotNull().first()
-        if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 && restoreFraction > 0) {
-            grid.scrollToItem(0, (restoreFraction * first.size.height).roundToInt())
+    LazyVerticalGrid(
+        columns =
+            GridCells.Adaptive(
+                if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
+            ),
+        state = grid,
+        horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+        verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+    ) {
+        items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
+            items[index]?.let { tile(it) }
         }
-        snapshotFlow {
-            val index = grid.firstVisibleItemIndex
-            val height = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.height ?: 0
-            val entry = latestItems.itemSnapshotList.getOrNull(index)
-            if (height == 0 || entry == null) null else entry to grid.firstVisibleItemScrollOffset.toFloat() / height
-        }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction) }
+        if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
+            item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
+        }
+    }
+}
+
+/** Only loaded tiles within one grid gap can become the new focal item. */
+private fun closestFocalEntry(
+    grid: LazyGridState,
+    items: LazyPagingItems<TimelineEntry>,
+    focal: Offset,
+    gapPx: Float,
+): TimelineEntry? {
+    val snapshot = items.itemSnapshotList
+    var nearest: TimelineEntry? = null
+    var nearestDistance = gapPx * gapPx
+    for (item in grid.layoutInfo.visibleItemsInfo) {
+        val entry = snapshot.getOrNull(item.index).forRenderedKey(item.key) ?: continue
+        val distance = focalTileDistanceSquared(focal, item.offset, item.size)
+        if (distance < nearestDistance) {
+            nearest = entry
+            nearestDistance = distance
+        }
+    }
+    return nearest
+}
+
+/**
+ * Track one pair until release. An extra contact or a lifted member ends recognition.
+ * After interception, drain the remaining contacts before admitting another gesture.
+ */
+@Composable
+private fun Modifier.timelinePinch(onStep: (Float, Offset) -> Boolean): Modifier {
+    val latestStep by rememberUpdatedState(onStep)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var accumulated = 1f
+            var paired = false
+            var finished = false
+            var intercepted = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.count { it.pressed }
+                if (pressed > 2 || (paired && event.changes.any { !it.pressed })) finished = true
+                if (!finished && pressed == 2) {
+                    paired = true
+                    accumulated *= event.calculateZoom()
+                    if (abs(accumulated - 1f) >= PINCH_INTERCEPT) intercepted = true
+                    if (intercepted) finished = latestStep(accumulated, event.calculateCentroid(useCurrent = true))
+                }
+                if (intercepted || finished) event.changes.forEach { it.consume() }
+            } while (pressed > 0)
+        }
     }
 }
 
@@ -209,8 +269,10 @@ private fun timelineTile(
             if (item.kind == MediaKind.VIDEO) {
                 Text(
                     stringResource(R.string.library_video_mark),
-                    Modifier.align(Alignment.BottomEnd)
-                        .background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp),
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 4.dp),
                 )
             }
         }
@@ -246,6 +308,8 @@ private fun libraryStatus(
     }
 }
 
+private const val PINCH_INTERCEPT = 0.08f
+private val TIMELINE_TILE_SPACING = 4.dp
 private const val PHOTO_CELL_DP = 96
 private const val GROUP_CELL_DP = 140
 private const val PREVIEW_DIMENSION = 128

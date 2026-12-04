@@ -26,6 +26,7 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         applicationId = "com.luma.photos"
         minSdk = 29
         targetSdk = 36
@@ -98,7 +99,8 @@ android {
 androidComponents {
     onVariants(selector().all()) { variant ->
         if (variant.productFlavors.any { (_, name) -> name in aiProbes }) {
-            variant.packaging.jniLibs.useLegacyPackaging.set(true)
+            variant.packaging.jniLibs.useLegacyPackaging
+                .set(true)
         }
     }
 }
@@ -121,6 +123,12 @@ dependencies {
     implementation(libs.coroutines.android)
     "coilProbeImplementation"(libs.coil.core)
     aiProbes.keys.forEach { add("${it}Implementation", libs.onnx.android) }
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.compose.test)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.room.runtime)
+    debugImplementation(libs.compose.test.manifest)
     testImplementation(libs.junit)
 }
 

@@ -1,15 +1,22 @@
 package com.luma.photos.feature
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.SavedStateHandle
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -52,6 +59,15 @@ class LibraryScreenTest {
     private val session = TestSession()
 
     @Test
+    fun staleRenderedKeyCannotPublishTheReplacementAtTheSameIndex() {
+        val original = TimelineEntry(session.item)
+        val range = TimelineBuckets.range(session.item.summary.capturedMs, TimelineLevel.DAYS, zone)
+        val group = TimelineEntry(session.item, range)
+        assertEquals(null, group.forRenderedKey(original.stableKey))
+        assertEquals(group, group.forRenderedKey(group.stableKey))
+    }
+
+    @Test
     fun timelineLevelsAreAccessibleAndRevocationRemovesDisplayedEntries() {
         val viewModel = LibraryViewModel(session, SavedStateHandle())
         var permissionRequests = 0
@@ -77,6 +93,159 @@ class LibraryScreenTest {
         compose.onNodeWithText("Manage photo and video access").assertIsDisplayed()
         compose.onNodeWithText("No accessible photos or videos.").assertIsDisplayed()
         compose.onNodeWithContentDescription("1 item", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun heldGutterPinchRendersAndRestoresTheNearestPhoto() {
+        val saved = SavedStateHandle()
+        val model = mutableStateOf(LibraryViewModel(session, saved))
+        session.populateDays()
+        session.access.value = available(1, AccessKind.FULL)
+        compose.setContent { key(model.value) { MaterialTheme { libraryScreen(model.value, {}, {}, zone) } } }
+        val photos = compose.onAllNodesWithContentDescription("Photo,", substring = true)
+        val first = photos[0].fetchSemanticsNode().boundsInRoot
+        val second = photos[1].fetchSemanticsNode().boundsInRoot
+        val focal = Offset(second.left - (second.left - first.right) / 4, second.center.y)
+        val spread = Offset(first.width / 3, 0f)
+        compose.onRoot().performTouchInput {
+            down(0, focal - spread)
+            down(1, focal + spread)
+            updatePointerTo(0, focal - spread / 2f)
+            updatePointerTo(1, focal + spread / 2f)
+            move()
+        }
+        compose.onNodeWithText("Days").assertIsSelected()
+        val group = compose.onNodeWithContentDescription("Mar 14, 2024", substring = true)
+        val placed = group.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(first.top, placed.top, 1f)
+        compose.onRoot().performTouchInput {
+            updatePointerTo(0, focal - spread / 4f)
+            updatePointerTo(1, focal + spread / 4f)
+            move()
+            up(1)
+            moveTo(0, focal - Offset(0f, first.height))
+            up(0)
+        }
+        compose.onNodeWithText("Days").assertIsSelected()
+        assertEquals(placed, group.fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle { model.value = LibraryViewModel(session, saved) }
+        group.assertIsDisplayed()
+        assertEquals(placed, group.fetchSemanticsNode().boundsInRoot)
+        assertEquals(session.photos[1].position, session.requestedAnchor)
+        compose.onNodeWithText("All Photos").performClick()
+        val restored = photos[0].fetchSemanticsNode()
+        assertEquals(first, restored.boundsInRoot)
+        compose.onNodeWithContentDescription("Photo, Mar 14, 2024").assertIsDisplayed()
+    }
+
+    @Test
+    fun thirdFingerAndCancellationAbortPinchAndSingleFingerStillScrolls() {
+        session.populateDays()
+        val model = LibraryViewModel(session, SavedStateHandle())
+        session.access.value = available(1, AccessKind.FULL)
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val photo = compose.onAllNodesWithContentDescription("Photo,", substring = true)[0]
+        photo.performTouchInput {
+            val spread = Offset(width / 3f, 0f)
+            down(0, center - spread)
+            down(1, center + spread)
+            down(2, center)
+            up(2)
+            updatePointerTo(0, center - spread / 3f)
+            updatePointerTo(1, center + spread / 3f)
+            move()
+            up(1)
+            up(0)
+        }
+        compose.onNodeWithText("All Photos").assertIsSelected()
+        photo.performTouchInput {
+            down(0, centerLeft)
+            down(1, centerRight)
+            cancel()
+        }
+        compose.onNodeWithText("All Photos").assertIsSelected()
+        val origin = photo.fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { swipeUp(startY = bottom - 1f, endY = origin.y) }
+        compose.onNodeWithContentDescription("Photo, Mar 15, 2024").assertDoesNotExist()
+        compose.onNodeWithText("All Photos").assertIsSelected()
+    }
+
+    @Test
+    fun interceptedPinchCanReverseAndReleaseBeforeAnOrdinaryScroll() {
+        session.populateDays()
+        val model = LibraryViewModel(session, SavedStateHandle())
+        session.access.value = available(1, AccessKind.FULL)
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val photo = compose.onNodeWithContentDescription("Photo, Mar 15, 2024")
+        val before = photo.fetchSemanticsNode().boundsInRoot
+        photo.performTouchInput {
+            val spread = Offset(width / 3f, 0f)
+            down(0, center - spread)
+            down(1, center + spread)
+            updatePointerTo(0, center - spread * 0.88f)
+            updatePointerTo(1, center + spread * 0.88f)
+            move()
+            updatePointerTo(0, center - spread)
+            updatePointerTo(1, center + spread)
+            move()
+            up(1)
+            moveTo(0, topLeft)
+            up(0)
+        }
+        compose.onNodeWithText("All Photos").assertIsSelected()
+        assertEquals(before, photo.fetchSemanticsNode().boundsInRoot)
+        compose.onRoot().performTouchInput { swipeUp(startY = bottom - 1f, endY = before.center.y) }
+        photo.assertDoesNotExist()
+    }
+
+    @Test
+    fun emptySpaceAndAppendRetryConsumePinchWithoutChangingViewport() {
+        session.appendState = LoadState.Error(IllegalStateException("append"))
+        session.access.value = available(1, AccessKind.FULL)
+        val model = LibraryViewModel(session, SavedStateHandle())
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val photo = compose.onNodeWithContentDescription("Photo,", substring = true)
+        val before = photo.fetchSemanticsNode().boundsInRoot
+        val retry =
+            compose
+                .onNodeWithText("Retry")
+                .fetchSemanticsNode()
+                .boundsInRoot.center
+        val empty = Offset(before.center.x, before.bottom + before.height)
+        for (point in listOf(retry, empty)) {
+            pinchAt(point)
+            compose.onNodeWithText("All Photos").assertIsSelected()
+            assertEquals(before, photo.fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithText("Retry").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun unloadedRefreshHasNoFocalEntry() {
+        session.entries = false
+        session.refreshState = LoadState.Loading
+        session.access.value = available(1, AccessKind.FULL)
+        val model = LibraryViewModel(session, SavedStateHandle())
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val loading = compose.onNodeWithText("Loading media…")
+        pinchAt(loading.fetchSemanticsNode().boundsInRoot.center)
+        loading.assertIsDisplayed()
+        compose.onNodeWithText("All Photos").assertIsSelected()
+        assertEquals(0f, model.viewportFraction())
+    }
+
+    private fun pinchAt(point: Offset) {
+        compose.onRoot().performTouchInput {
+            val spread = Offset(20f, 0f)
+            down(0, point - spread)
+            down(1, point + spread)
+            updatePointerTo(0, point - spread / 2f)
+            updatePointerTo(1, point + spread / 2f)
+            move()
+            up(1)
+            moveTo(0, point - Offset(0f, 60f))
+            up(0)
+        }
     }
 
     @Test
@@ -130,6 +299,9 @@ class LibraryScreenTest {
     private class TestSession : LibrarySession {
         override val access = MutableStateFlow<LibraryAccess>(LibraryAccess.Denied)
         var entries = true
+        var appendState: LoadState = LoadState.NotLoading(true)
+        var refreshState: LoadState = LoadState.NotLoading(false)
+        var photos: List<CatalogItem> = emptyList()
         var requestedAnchor: TimelinePosition? = null
         val item =
             CatalogItem(
@@ -144,6 +316,20 @@ class LibraryScreenTest {
                 ),
             )
 
+        fun populateDays() {
+            photos =
+                List(80) { index ->
+                    val summary = item.summary
+                    item.copy(
+                        summary =
+                            summary.copy(
+                                capturedMs = summary.capturedMs - index * 86_400_000L,
+                                ref = summary.ref.copy(id = summary.ref.id.copy(rowId = index + 1L)),
+                            ),
+                    )
+                }
+        }
+
         override suspend fun whileVisible() = Unit
 
         override fun refresh(hide: Boolean) = Unit
@@ -157,10 +343,14 @@ class LibraryScreenTest {
             anchor: () -> TimelinePosition?,
         ): Flow<PagingData<TimelineEntry>> {
             requestedAnchor = anchor()
-            val range = TimelineBuckets.range(item.summary.capturedMs, level, zone)
-            val data = if (entries) listOf(TimelineEntry(item, range)) else emptyList()
+            val catalog = photos.ifEmpty { listOf(item) }
+            val start = catalog.indexOfFirst { it.position == requestedAnchor }.coerceAtLeast(0)
+            val data =
+                catalog.drop(start).filter { entries }.map { media ->
+                    TimelineEntry(media, TimelineBuckets.range(media.summary.capturedMs, level, zone))
+                }
             val finished = LoadState.NotLoading(endOfPaginationReached = true)
-            val states = LoadStates(LoadState.NotLoading(false), finished, finished)
+            val states = LoadStates(refreshState, finished, appendState)
             return flowOf(PagingData.from(data, sourceLoadStates = states))
         }
     }
