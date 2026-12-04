@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -139,15 +140,23 @@ private fun timelineGrid(
     val items = timeline.collectAsLazyPagingItems()
     val grid = rememberLazyGridState()
     rememberViewport(viewModel, grid, items, level)
-    val pinchStep: (TimelineLevel, Offset) -> Unit = remember(viewModel, grid, items) {
+    val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
+    val pinchStep: (TimelineLevel, Offset) -> Unit = remember(viewModel, grid, items, level, gapPx) {
         { next, focal ->
-            val hit = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-                focal.x >= item.offset.x && focal.x < item.offset.x + item.size.width &&
-                    focal.y >= item.offset.y && focal.y < item.offset.y + item.size.height
+            val snapshot = items.itemSnapshotList
+            var nearest: TimelineEntry? = null
+            var nearestDistance = gapPx * gapPx
+            for (item in grid.layoutInfo.visibleItemsInfo) {
+                val entry = snapshot.getOrNull(item.index) ?: continue
+                val distance = focalTileDistanceSquared(focal, item.offset, item.size)
+                if (distance < nearestDistance) {
+                    nearest = entry
+                    nearestDistance = distance
+                    if (distance == 0f) break
+                }
             }
-            val entry = hit?.let { items.itemSnapshotList.getOrNull(it.index) }
-            // Keep the last viewport anchor when the centroid hits padding or an unloaded cell.
-            if (entry != null) viewModel.rememberViewport(entry, 0f)
+            // A narrow gutter is part of the grid; empty space farther away is not.
+            nearest?.let { viewModel.rememberViewport(it, 0f, level) }
             viewModel.setLevel(next)
         }
     }
@@ -166,8 +175,8 @@ private fun timelineGrid(
                     ),
                 state = grid,
                 modifier = Modifier.timelinePinch(level, pinchStep),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+                verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
             ) {
                 items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
                     items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
@@ -307,6 +316,7 @@ private fun libraryStatus(
 }
 
 private const val PINCH_INTERCEPT = 0.08f
+private val TIMELINE_TILE_SPACING = 4.dp
 private const val PHOTO_CELL_DP = 96
 private const val GROUP_CELL_DP = 140
 private const val PREVIEW_DIMENSION = 128
