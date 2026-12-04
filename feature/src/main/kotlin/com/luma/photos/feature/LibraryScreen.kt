@@ -96,7 +96,7 @@ fun libraryScreen(
                     Button(onClick = requestPermissions) { Text(stringResource(R.string.library_manage)) }
                 }
                 levelPicker(level, viewModel::setLevel)
-                key(state.scope.epoch, level, zone) { timelineGrid(viewModel, state, level, zone) }
+                key(state.scope.epoch, zone) { timelineGrid(viewModel, state, level, zone) }
             }
         }
     }
@@ -136,43 +136,44 @@ private fun timelineGrid(
     level: TimelineLevel,
     zone: ZoneId,
 ) {
-    val timeline = remember { viewModel.timeline(access, level, zone) }
+    val timeline = remember(level) { viewModel.timeline(access, level, zone) }
     val items = timeline.collectAsLazyPagingItems()
-    val grid = rememberLazyGridState()
+    val grid = key(level) { rememberLazyGridState() }
     rememberViewport(viewModel, grid, items, level)
     val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
-    val pinchStep: (TimelineLevel, Offset) -> Unit =
-        remember(viewModel, grid, items, level, gapPx) {
-            { next, focal ->
-                closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
-                viewModel.setLevel(next)
-            }
-        }
+    val pinchStep: (Float, Offset) -> Boolean = { scale, focal ->
+        timelinePinchTarget(level, scale)?.let { next ->
+            closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
+            viewModel.setLevel(next)
+            true
+        } ?: false
+    }
 
-    when {
-        items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
-            libraryStatus(R.string.library_loading, busy = true)
-        items.loadState.refresh is LoadState.Error ->
-            libraryStatus(R.string.library_failed, R.string.library_retry, items::retry)
-        items.itemCount == 0 -> libraryStatus(R.string.library_empty)
-        else ->
-            LazyVerticalGrid(
-                columns =
-                    GridCells.Adaptive(
-                        if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
-                    ),
-                state = grid,
-                modifier = Modifier.timelinePinch(level, pinchStep),
-                horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
-                verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
-            ) {
-                items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
+    Box(Modifier.fillMaxSize().timelinePinch(pinchStep)) {
+        when {
+            items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
+                libraryStatus(R.string.library_loading, busy = true)
+            items.loadState.refresh is LoadState.Error ->
+                libraryStatus(R.string.library_failed, R.string.library_retry, items::retry)
+            items.itemCount == 0 -> libraryStatus(R.string.library_empty)
+            else ->
+                LazyVerticalGrid(
+                    columns =
+                        GridCells.Adaptive(
+                            if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
+                        ),
+                    state = grid,
+                    horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+                    verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+                ) {
+                    items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
+                        items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
+                    }
+                    if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
+                        item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
+                    }
                 }
-                if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
-                    item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
-                }
-            }
+        }
     }
 }
 
@@ -187,15 +188,13 @@ private fun closestFocalEntry(
     var nearest: TimelineEntry? = null
     var nearestDistance = gapPx * gapPx
     for (item in grid.layoutInfo.visibleItemsInfo) {
-        val entry = snapshot.getOrNull(item.index)
-        if (entry != null) {
-            val distance = focalTileDistanceSquared(focal, item.offset, item.size)
-            if (distance < nearestDistance) {
-                nearest = entry
-                nearestDistance = distance
-                if (distance == 0f) break
-            }
+        val entry = snapshot.getOrNull(item.index) ?: continue
+        val distance = focalTileDistanceSquared(focal, item.offset, item.size)
+        if (distance < nearestDistance) {
+            nearest = entry
+            nearestDistance = distance
         }
+        if (distance == 0f) break
     }
     return nearest
 }
@@ -206,37 +205,31 @@ private fun closestFocalEntry(
  * claims a pinch before the grid handles that movement, leaving single-finger
  * scroll events and initial two-finger jitter untouched.
  */
-private fun Modifier.timelinePinch(
-    level: TimelineLevel,
-    onStep: (TimelineLevel, Offset) -> Unit,
-): Modifier =
-    pointerInput(level, onStep) {
+@Composable
+private fun Modifier.timelinePinch(onStep: (Float, Offset) -> Boolean): Modifier {
+    val latestStep by rememberUpdatedState(onStep)
+    return pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             var accumulated = 1f
+            var paired = false
+            var finished = false
             var intercepted = false
-            var committed = false
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val stable = event.changes.count { it.pressed && it.previousPressed }
-                if (stable >= 2) {
-                    val centroid = event.calculateCentroid(useCurrent = true)
+                val pressed = event.changes.count { it.pressed }
+                if (pressed > 2 || (paired && event.changes.any { !it.pressed })) finished = true
+                if (!finished && pressed == 2) {
+                    paired = true
                     accumulated *= event.calculateZoom()
                     if (abs(accumulated - 1f) >= PINCH_INTERCEPT) intercepted = true
-                    if (intercepted) event.changes.forEach { it.consume() }
-                    if (!committed) {
-                        val next = timelinePinchTarget(level, accumulated)
-                        if (next != null) {
-                            committed = true
-                            onStep(next, centroid)
-                        }
-                    }
-                } else if (!intercepted) {
-                    accumulated = 1f
+                    if (intercepted) finished = latestStep(accumulated, event.calculateCentroid(useCurrent = true))
                 }
-            } while (event.changes.any { it.pressed })
+                if (intercepted || finished) event.changes.forEach { it.consume() }
+            } while (pressed > 0)
         }
     }
+}
 
 @Composable
 private fun rememberViewport(
@@ -245,7 +238,7 @@ private fun rememberViewport(
     items: LazyPagingItems<TimelineEntry>,
     level: TimelineLevel,
 ) {
-    val restoreFraction = remember { viewModel.viewportFraction() }
+    val restoreFraction = remember(grid) { viewModel.viewportFraction() }
     val latestItems by rememberUpdatedState(items)
     LaunchedEffect(grid) {
         val first = snapshotFlow { grid.layoutInfo.visibleItemsInfo.firstOrNull() }.filterNotNull().first()
