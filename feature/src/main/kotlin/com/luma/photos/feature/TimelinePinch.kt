@@ -14,21 +14,25 @@ internal fun timelinePinchTarget(
     level: TimelineLevel,
     scale: Float,
 ): TimelineLevel? {
-    if (!scale.isFinite() || scale <= 0f) return null
     val direction =
         when {
+            !scale.isFinite() || scale <= 0f -> 0
             scale >= ZOOM_IN_THRESHOLD -> 1
             scale <= ZOOM_OUT_THRESHOLD -> -1
-            else -> return null
+            else -> 0
         }
-    return TimelineLevel.entries.getOrNull(level.ordinal + direction)
+    return if (direction == 0) null else TimelineLevel.entries.getOrNull(level.ordinal + direction)
 }
 
 /** Pixel distance to the tile rectangle: zero inside, small inside a nearby gutter. */
-internal fun focalTileDistanceSquared(focal: Offset, origin: IntOffset, size: IntSize): Float {
-    if (!focal.isSpecified || !focal.x.isFinite() || !focal.y.isFinite() || size.width <= 0 || size.height <= 0) {
-        return Float.POSITIVE_INFINITY
-    }
+internal fun focalTileDistanceSquared(
+    focal: Offset,
+    origin: IntOffset,
+    size: IntSize,
+): Float {
+    val validPoint = focal.isSpecified && focal.x.isFinite() && focal.y.isFinite()
+    val validTile = size.width > 0 && size.height > 0
+    if (!validPoint || !validTile) return Float.POSITIVE_INFINITY
     val x = focal.x - origin.x
     val y = focal.y - origin.y
     val dx = x - x.coerceIn(0f, size.width.toFloat())

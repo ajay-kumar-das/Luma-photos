@@ -88,11 +88,13 @@ class LibraryScreenTest {
         val saved = SavedStateHandle()
         val model = LibraryViewModel(session, saved)
         val first = session.item
-        val second = first.copy(
-            summary = first.summary.copy(
-                ref = first.summary.ref.copy(id = first.summary.ref.id.copy(rowId = 2)),
-            ),
-        )
+        val second =
+            first.copy(
+                summary =
+                    first.summary.copy(
+                        ref = first.summary.ref.copy(id = first.summary.ref.id.copy(rowId = 2)),
+                    ),
+            )
         session.extraPhoto = second
         session.access.value = available(1, AccessKind.FULL)
         compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }

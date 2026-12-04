@@ -141,25 +141,13 @@ private fun timelineGrid(
     val grid = rememberLazyGridState()
     rememberViewport(viewModel, grid, items, level)
     val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
-    val pinchStep: (TimelineLevel, Offset) -> Unit = remember(viewModel, grid, items, level, gapPx) {
-        { next, focal ->
-            val snapshot = items.itemSnapshotList
-            var nearest: TimelineEntry? = null
-            var nearestDistance = gapPx * gapPx
-            for (item in grid.layoutInfo.visibleItemsInfo) {
-                val entry = snapshot.getOrNull(item.index) ?: continue
-                val distance = focalTileDistanceSquared(focal, item.offset, item.size)
-                if (distance < nearestDistance) {
-                    nearest = entry
-                    nearestDistance = distance
-                    if (distance == 0f) break
-                }
+    val pinchStep: (TimelineLevel, Offset) -> Unit =
+        remember(viewModel, grid, items, level, gapPx) {
+            { next, focal ->
+                closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
+                viewModel.setLevel(next)
             }
-            // A narrow gutter is part of the grid; empty space farther away is not.
-            nearest?.let { viewModel.rememberViewport(it, 0f, level) }
-            viewModel.setLevel(next)
         }
-    }
 
     when {
         items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -186,6 +174,30 @@ private fun timelineGrid(
                 }
             }
     }
+}
+
+/** Only loaded tiles within one grid gap can become the new focal item. */
+private fun closestFocalEntry(
+    grid: LazyGridState,
+    items: LazyPagingItems<TimelineEntry>,
+    focal: Offset,
+    gapPx: Float,
+): TimelineEntry? {
+    val snapshot = items.itemSnapshotList
+    var nearest: TimelineEntry? = null
+    var nearestDistance = gapPx * gapPx
+    for (item in grid.layoutInfo.visibleItemsInfo) {
+        val entry = snapshot.getOrNull(item.index)
+        if (entry != null) {
+            val distance = focalTileDistanceSquared(focal, item.offset, item.size)
+            if (distance < nearestDistance) {
+                nearest = entry
+                nearestDistance = distance
+                if (distance == 0f) break
+            }
+        }
+    }
+    return nearest
 }
 
 /**
