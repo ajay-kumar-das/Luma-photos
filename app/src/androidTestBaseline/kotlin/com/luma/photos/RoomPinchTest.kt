@@ -231,7 +231,7 @@ class RoomPinchTest {
         assertEquals(grid.top, tile.top, 1f)
     }
 
-    private class RoomSession(
+    internal class RoomSession(
         private val repository: TimelineRepository,
     ) : LibrarySession {
         override val access = MutableStateFlow<LibraryAccess>(available(1, AccessKind.FULL))

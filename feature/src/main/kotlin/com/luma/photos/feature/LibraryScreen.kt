@@ -200,7 +200,7 @@ private fun closestFocalEntry(
     var nearest: TimelineEntry? = null
     var nearestDistance = gapPx * gapPx
     for (item in grid.layoutInfo.visibleItemsInfo) {
-        val entry = snapshot.getOrNull(item.index) ?: continue
+        val entry = snapshot.getOrNull(item.index).forRenderedKey(item.key) ?: continue
         val distance = focalTileDistanceSquared(focal, item.offset, item.size)
         if (distance < nearestDistance) {
             nearest = entry

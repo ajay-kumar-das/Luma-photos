@@ -59,6 +59,15 @@ class LibraryScreenTest {
     private val session = TestSession()
 
     @Test
+    fun staleRenderedKeyCannotPublishTheReplacementAtTheSameIndex() {
+        val original = TimelineEntry(session.item)
+        val range = TimelineBuckets.range(session.item.summary.capturedMs, TimelineLevel.DAYS, zone)
+        val group = TimelineEntry(session.item, range)
+        assertEquals(null, group.forRenderedKey(original.stableKey))
+        assertEquals(group, group.forRenderedKey(group.stableKey))
+    }
+
+    @Test
     fun timelineLevelsAreAccessibleAndRevocationRemovesDisplayedEntries() {
         val viewModel = LibraryViewModel(session, SavedStateHandle())
         var permissionRequests = 0
