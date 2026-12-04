@@ -3,9 +3,11 @@ package com.luma.photos
 import android.util.Log
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -126,6 +128,58 @@ class RoomPinchTest {
         Log.i("LumaCatalogBenchmark", "100000 rows: removed focal row 2 resolved to selected row 3")
     }
 
+    @Test
+    fun deepYearAndMonthRoundTripPreservesSecondOfTwoTimestampTies() {
+        database.seedYearEndTies()
+        session.release.complete(Unit)
+        val model = LibraryViewModel(session, SavedStateHandle())
+        model.setLevel(TimelineLevel.YEARS)
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val year = "2022,"
+        val month = "December 2022,"
+        val day = "Dec 31, 2022, 2 items"
+        val photo = "Photo, Dec 31, 2022"
+        val video = "Video, Dec 31, 2022"
+        pinchTile(year, expand = true)
+        pinchTile(month, expand = true)
+        pinchTile(day, expand = true)
+        assertTieOrder(video, photo)
+        pinchTile(photo, expand = false)
+        val focal = session.requested.get()
+        assertEquals(TIE_PHOTO_ID, focal?.id?.rowId)
+        for (label in listOf(day, month)) {
+            pinchTile(label, expand = false)
+            assertEquals(focal, session.requested.get())
+        }
+        for (label in listOf(year, month, day)) {
+            pinchTile(label, expand = true)
+            assertEquals(focal, session.requested.get())
+        }
+        assertTieOrder(video, photo)
+    }
+
+    private fun pinchTile(
+        label: String,
+        expand: Boolean,
+    ) {
+        compose.visibleTile(label).performTouchInput {
+            val wide = Offset(width * FINGER_SPREAD, 0f)
+            val narrow = wide / 2f
+            val start = if (expand) narrow else wide
+            val end = if (expand) wide else narrow
+            pinch(start0 = center - start, end0 = center - end, start1 = center + start, end1 = center + end)
+        }
+    }
+
+    private fun assertTieOrder(
+        video: String,
+        photo: String,
+    ) {
+        val first = compose.visibleTile(video).fetchSemanticsNode().boundsInRoot
+        val second = compose.visibleTile(photo).fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(first.top < second.top || (first.top == second.top && first.left < second.left))
+    }
+
     private fun startAndPinch() {
         val model = LibraryViewModel(session, SavedStateHandle())
         compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
@@ -201,7 +255,6 @@ class RoomPinchTest {
     }
 
     private companion object {
-        const val LOAD_TIMEOUT_MS = 30_000L
         const val FIRST_SELECTED_ROW = 3L
         const val FINGER_SPREAD = 0.33f
 
@@ -211,3 +264,30 @@ class RoomPinchTest {
         ) = LibraryAccess.Available(AccessScope(epoch, kind), CatalogAccess(kind, kind))
     }
 }
+
+private fun CatalogDatabase.seedYearEndTies() {
+    val db = openHelper.writableDatabase
+    val day = Instant.parse("2022-12-31T00:00:00Z").toEpochMilli()
+    // Move that day's original rows to the preceding day, then give two deep IDs the same instant.
+    db.execSQL(
+        "UPDATE media SET capturedMs = capturedMs - 86400000 WHERE capturedMs BETWEEN ? AND ?",
+        arrayOf(day, day + DAY_MS - 1),
+    )
+    db.execSQL(
+        "UPDATE media SET capturedMs = ?, kind = CASE WHEN rowId = ? THEN 1 ELSE 0 END WHERE rowId IN (?, ?)",
+        arrayOf(day, TIE_VIDEO_ID, TIE_VIDEO_ID, TIE_PHOTO_ID),
+    )
+}
+
+private const val TIE_PHOTO_ID = 50_001L
+private const val TIE_VIDEO_ID = 50_002L
+private const val DAY_MS = 86_400_000L
+
+private fun ComposeContentTestRule.visibleTile(label: String): SemanticsNodeInteraction {
+    waitUntil(LOAD_TIMEOUT_MS) {
+        onAllNodesWithContentDescription(label, substring = true).fetchSemanticsNodes().size == 1
+    }
+    return onNodeWithContentDescription(label, substring = true).assertIsDisplayed()
+}
+
+private const val LOAD_TIMEOUT_MS = 30_000L
