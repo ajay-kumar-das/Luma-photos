@@ -142,11 +142,13 @@ private fun timelineGrid(
     rememberViewport(viewModel, grid, items, level)
     val gapPx = with(LocalDensity.current) { TIMELINE_TILE_SPACING.toPx() }
     val pinchStep: (Float, Offset) -> Boolean = { scale, focal ->
-        timelinePinchTarget(level, scale)?.takeIf { items.itemCount > 0 && items.loadState.refresh !is LoadState.Error }?.let { next ->
+        val next = timelinePinchTarget(level, scale)
+        val available = items.itemCount > 0 && items.loadState.refresh !is LoadState.Error
+        if (next != null && available) {
             closestFocalEntry(grid, items, focal, gapPx)?.let { viewModel.rememberViewport(it, 0f, level) }
             viewModel.setLevel(next)
-            true
-        } ?: false
+        }
+        next != null && available
     }
 
     Box(Modifier.fillMaxSize().timelinePinch(pinchStep)) {
@@ -157,22 +159,34 @@ private fun timelineGrid(
                 libraryStatus(R.string.library_failed, R.string.library_retry, items::retry)
             items.itemCount == 0 -> libraryStatus(R.string.library_empty)
             else ->
-                LazyVerticalGrid(
-                    columns =
-                        GridCells.Adaptive(
-                            if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
-                        ),
-                    state = grid,
-                    horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
-                    verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
-                ) {
-                    items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                        items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
-                    }
-                    if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
-                        item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
-                    }
+                loadedTimelineGrid(grid, items, level) { entry ->
+                    timelineTile(entry, access.scope, level, zone, viewModel.previews)
                 }
+        }
+    }
+}
+
+@Composable
+private fun loadedTimelineGrid(
+    grid: LazyGridState,
+    items: LazyPagingItems<TimelineEntry>,
+    level: TimelineLevel,
+    tile: @Composable (TimelineEntry) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns =
+            GridCells.Adaptive(
+                if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
+            ),
+        state = grid,
+        horizontalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+        verticalArrangement = Arrangement.spacedBy(TIMELINE_TILE_SPACING),
+    ) {
+        items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
+            items[index]?.let { tile(it) }
+        }
+        if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
+            item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
         }
     }
 }
@@ -194,7 +208,6 @@ private fun closestFocalEntry(
             nearest = entry
             nearestDistance = distance
         }
-        if (distance == 0f) break
     }
     return nearest
 }
