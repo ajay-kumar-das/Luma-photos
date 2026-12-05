@@ -3,12 +3,12 @@ package com.luma.photos.data
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.database.Cursor
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import androidx.exifinterface.media.ExifInterface
 import com.luma.photos.core.CameraInfo
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaKind
@@ -117,7 +117,7 @@ private fun cameraInfo(
             tag(ExifInterface.TAG_MODEL),
             tag(ExifInterface.TAG_LENS_MODEL),
             tag(ExifInterface.TAG_FOCAL_LENGTH),
-            tag(ExifInterface.TAG_ISO_SPEED_RATINGS),
+            tag(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY),
             tag(ExifInterface.TAG_F_NUMBER),
             tag(ExifInterface.TAG_EXPOSURE_TIME),
         )
