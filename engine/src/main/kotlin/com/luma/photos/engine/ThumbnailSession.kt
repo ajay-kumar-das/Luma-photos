@@ -40,6 +40,8 @@ internal class ThumbnailSession<Image : Any>(
         invalidated.forEach { it.cancel() }
     }
 
+    internal val cachedBytes: Long get() = cache.bytes()
+
     fun resizeCache(bytes: Long) = cache.resize(bytes)
 
     override fun close() {

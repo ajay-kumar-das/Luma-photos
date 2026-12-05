@@ -35,6 +35,32 @@ class ThumbnailSessionTest {
     private val session = ThumbnailSession(access, scope, 4, Image::bytes, { discarded.add(it) })
 
     @Test
+    fun boundedThumbnailChurnAndCriticalTrim() =
+        runBlocking {
+            val budget = 8L * 1024 * 1024
+            val image = Image(256L * 256 * 4)
+            val catalog = ThumbnailSession(access, scope, budget, Image::bytes) {}
+            var decodes = 0
+
+            suspend fun visit(row: Long) {
+                val ref = request.ref.copy(id = request.ref.id.copy(rowId = row))
+                catalog.load(request.copy(ref = ref)) {
+                    decodes++
+                    Outcome.Ok(image)
+                }
+            }
+            for (row in 1L..30_000L) visit(row)
+            assertEquals(budget, catalog.cachedBytes)
+            for (row in 30_000L downTo 29_969L) visit(row)
+            assertEquals(30_000, decodes)
+            catalog.resizeCache(0)
+            assertEquals(0L, catalog.cachedBytes)
+            visit(30_000)
+            assertEquals(30_001, decodes)
+            catalog.close()
+        }
+
+    @Test
     fun authorizesEveryCacheHitAndNeverDiscardsPublishedImages() =
         runBlocking {
             val image = Image()

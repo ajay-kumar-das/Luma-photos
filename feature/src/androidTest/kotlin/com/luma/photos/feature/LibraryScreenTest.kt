@@ -19,6 +19,7 @@ import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.CatalogItem
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaIncarnation
@@ -28,14 +29,20 @@ import com.luma.photos.core.MediaSummary
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.Revision
 import com.luma.photos.core.ThumbnailRequest
+import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineAnchorResolution
 import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
 import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +57,47 @@ class LibraryScreenTest {
 
     private val zone = ZoneId.of("UTC")
     private val session = TestSession()
+
+    @Test
+    fun visibleRequestRecoversWhenItsSpeculativePredecessorIsCancelled() =
+        runBlocking {
+            var admitted = 0
+            val modes = listOf(DecodeAdmission.IF_AVAILABLE, DecodeAdmission.WAIT_FOR_SLOT)
+            val gated =
+                object : LibrarySession by session {
+                    override suspend fun load(
+                        request: ThumbnailRequest,
+                        admission: DecodeAdmission,
+                    ): Outcome<android.graphics.Bitmap> {
+                        assertEquals(modes[admitted], admission)
+                        admitted++
+                        if (admitted == 1) awaitCancellation()
+                        return Outcome.Error(Failure.MISSING)
+                    }
+                }
+            val previews = LibraryPreviews(gated)
+            val scope = AccessScope(1, AccessKind.FULL)
+            val request = ThumbnailRequest(session.item.summary.ref, ThumbnailSize(200, 200), scope)
+            previews.prefetch(request)
+            assertEquals(0, admitted)
+            session.prefetchEnabled.value = true
+            val speculative = async(start = CoroutineStart.UNDISPATCHED) { previews.prefetch(request) }
+            val visible = async(start = CoroutineStart.UNDISPATCHED) { previews.load(request) }
+            assertEquals(1, admitted)
+            speculative.cancelAndJoin()
+            assertEquals(Outcome.Error(Failure.MISSING), visible.await())
+            assertEquals(2, admitted)
+        }
+
+    @Test
+    fun prefetchReversesAndClampsToLoadedNeighbors() {
+        assertEquals(listOf(11, 12), prefetchIndices(10, true, 30).toList())
+        assertEquals(listOf(9, 8), prefetchIndices(10, false, 30).toList())
+        assertEquals(emptyList<Int>(), prefetchIndices(0, false, 30).toList())
+        assertEquals(emptyList<Int>(), prefetchIndices(29, true, 30).toList())
+        assertEquals(512, previewSide(700))
+        assertEquals(233, previewSide(233))
+    }
 
     @Test
     fun timelineLevelsAreAccessibleAndRevocationRemovesDisplayedEntries() {
@@ -128,6 +176,7 @@ class LibraryScreenTest {
     )
 
     private class TestSession : LibrarySession {
+        override val prefetchEnabled = MutableStateFlow(false)
         override val access = MutableStateFlow<LibraryAccess>(LibraryAccess.Denied)
         var entries = true
         var requestedAnchor: TimelinePosition? = null
@@ -148,7 +197,10 @@ class LibraryScreenTest {
 
         override fun refresh(hide: Boolean) = Unit
 
-        override suspend fun load(request: ThumbnailRequest) = Outcome.Error(Failure.MISSING)
+        override suspend fun load(
+            request: ThumbnailRequest,
+            admission: DecodeAdmission,
+        ) = Outcome.Error(Failure.MISSING)
 
         override fun timeline(
             access: LibraryAccess.Available,

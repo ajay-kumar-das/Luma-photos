@@ -7,10 +7,11 @@ import androidx.lifecycle.ViewModel
 import androidx.paging.PagingData
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaKind
-import com.luma.photos.core.ThumbnailProvider
+import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -18,8 +19,6 @@ import com.luma.photos.core.TimelinePosition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.time.ZoneId
 
 sealed interface LibraryAccess {
@@ -32,7 +31,13 @@ sealed interface LibraryAccess {
     data class Failed(val reason: Failure) : LibraryAccess
 }
 
-interface LibrarySession : ThumbnailProvider<Bitmap> {
+interface LibrarySession {
+    suspend fun load(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap>
+
+    val prefetchEnabled: StateFlow<Boolean>
     val access: StateFlow<LibraryAccess>
 
     suspend fun whileVisible()
@@ -55,7 +60,7 @@ class LibraryViewModel(
     private val initialLevel = savedState.get<String>("level")?.let(TimelineLevel::valueOf) ?: TimelineLevel.ALL_PHOTOS
     private val mutableLevel = MutableStateFlow(initialLevel)
     val level: StateFlow<TimelineLevel> = mutableLevel
-    private val previewPermit = Semaphore(1)
+    val prefetchEnabled = session.prefetchEnabled
 
     @Volatile
     private var anchor = savedState.get<Bundle>("anchor")?.toPosition()
@@ -91,10 +96,7 @@ class LibraryViewModel(
         zone: ZoneId,
     ) = session.timeline(state, level, zone) { anchor }
 
-    val previews =
-        object : ThumbnailProvider<Bitmap> {
-            override suspend fun load(request: ThumbnailRequest) = previewPermit.withPermit { session.load(request) }
-        }
+    internal val previews = LibraryPreviews(session)
 
     suspend fun whileVisible() = session.whileVisible()
 

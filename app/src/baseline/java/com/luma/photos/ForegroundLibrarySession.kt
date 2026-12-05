@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.CancellationSignal
 import androidx.paging.PagingData
 import com.luma.photos.core.AccessScope
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -34,6 +36,7 @@ internal class ForegroundLibrarySession(
     private val context: Context,
     private val dependencies: LibraryDependencies,
 ) : LibrarySession {
+    override val prefetchEnabled = MutableStateFlow(false)
     private val stateLock = Any()
     private val presentation = ForegroundCatalogState()
     override val access = presentation.access
@@ -79,8 +82,8 @@ internal class ForegroundLibrarySession(
         val monitor =
             AndroidResourceMonitor(context) { snapshot ->
                 val limits = ResourcePolicy.evaluate(snapshot)
-                val budget = limits.cacheBytes.coerceAtMost(PREVIEW_CACHE_BYTES)
-                previewSession.updateLimits(limits.copy(cacheBytes = budget))
+                previewSession.updateLimits(limits)
+                prefetchEnabled.value = snapshot.visible && !snapshot.batterySaver && limits.decodePermits > 1
             }
         try {
             monitor.start()
@@ -93,6 +96,7 @@ internal class ForegroundLibrarySession(
                 presentation.hide()
             }
             changes.close()
+            prefetchEnabled.value = false
             previews = null
             try {
                 monitor.close()
@@ -211,8 +215,11 @@ internal class ForegroundLibrarySession(
         }
     }
 
-    override suspend fun load(request: ThumbnailRequest): Outcome<Bitmap> {
-        return previews?.load(request) ?: Outcome.Error(Failure.STALE)
+    override suspend fun load(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap> {
+        return previews?.load(request, admission) ?: Outcome.Error(Failure.STALE)
     }
 
     private fun stillAuthorized(
@@ -227,6 +234,5 @@ internal class ForegroundLibrarySession(
 
     private companion object {
         const val COALESCE_MS = 150L
-        const val PREVIEW_CACHE_BYTES = 2L * 1024 * 1024
     }
 }

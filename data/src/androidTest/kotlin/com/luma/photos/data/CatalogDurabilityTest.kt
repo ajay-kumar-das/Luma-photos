@@ -143,7 +143,7 @@ class CatalogDurabilityTest {
             val name = "catalog-page-retention.db"
             try {
                 withDatabase(name) { db ->
-                    val count = 2_000
+                    val count = 30_000
                     val provider = SyntheticProvider(count)
                     val sync = CatalogSynchronizer(db, provider) { access }
                     val view = (sync.synchronize(access, "retention") { true } as Outcome.Ok).value
@@ -152,9 +152,12 @@ class CatalogDurabilityTest {
                     val timeline = repository.timeline(view, TimelineLevel.ALL_PHOTOS, zone, { null }) { true }
                     val retained = retainedKeys(timeline)
                     assertTrue(retained.size in 60..300)
-                    assertTrue(retained.first() < count)
+                    assertEquals(1L, retained.last())
                     assertTrue(retained.zipWithNext().all { (newer, older) -> newer - 1 == older })
-                    Log.i("LumaCatalogBenchmark", "P1_METRIC retained_items=${retained.size} max_size=300")
+                    Log.i(
+                        "LumaCatalogBenchmark",
+                        "P2_METRIC traversed=$count retained_items=${retained.size} max_size=300",
+                    )
                 }
             } finally {
                 context.deleteDatabase(name)
@@ -162,7 +165,7 @@ class CatalogDurabilityTest {
         }
 
     private suspend fun retainedKeys(timeline: Flow<PagingData<TimelineEntry>>): List<Long> =
-        withTimeout(15_000) {
+        withTimeout(90_000) {
             val presenter =
                 object : PagingDataPresenter<TimelineEntry>(coroutineContext.minusKey(Job)) {
                     override suspend fun presentPagingDataEvent(event: PagingDataEvent<TimelineEntry>) = Unit
@@ -172,7 +175,7 @@ class CatalogDurabilityTest {
                 presenter.loadStateFlow.filterNotNull().first { it.refresh is LoadState.NotLoading }
 
                 fun tailKey(): Long = checkNotNull(presenter.peek(presenter.size - 1)).media.position.id.rowId
-                while (tailKey() > 500) {
+                while (tailKey() > 1) {
                     val before = tailKey()
                     presenter[presenter.size - 1]
                     // The live index can move when Paging evicts earlier pages. Wait on the identity.

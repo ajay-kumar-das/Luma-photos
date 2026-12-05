@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Size
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
@@ -46,19 +47,28 @@ class NativeThumbnailProvider(
         decoder.setLimit(limits.decodePermits)
     }
 
-    override suspend fun load(request: ThumbnailRequest): Outcome<Bitmap> =
+    override suspend fun load(request: ThumbnailRequest): Outcome<Bitmap> = load(request, DecodeAdmission.IF_AVAILABLE)
+
+    suspend fun load(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap> =
         when {
             request.scope.kind == AccessKind.DENIED -> Outcome.Error(Failure.DENIED)
             request.size.width.toLong() * request.size.height > MAX_THUMBNAIL_PIXELS ->
                 Outcome.Error(Failure.UNSUPPORTED)
-            else -> session.load(request) { loadBitmap(request) }
+            else -> session.load(request) { loadBitmap(request, admission) }
         }
 
-    private suspend fun loadBitmap(request: ThumbnailRequest): Outcome<Bitmap> {
+    private suspend fun loadBitmap(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap> {
         coroutineContext.ensureActive()
         val signal = CancellationSignal()
         val result =
             decoder.run(
+                waitForSlot = admission == DecodeAdmission.WAIT_FOR_SLOT,
                 cancel = signal::cancel,
                 discard = { result: Outcome<Bitmap> -> if (result is Outcome.Ok) result.value.recycle() },
             ) {
