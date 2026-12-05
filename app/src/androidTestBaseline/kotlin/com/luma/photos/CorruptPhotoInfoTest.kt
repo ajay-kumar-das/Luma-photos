@@ -34,6 +34,7 @@ class CorruptPhotoInfoTest {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(volume), values))
+        var removed = false
         try {
             checkNotNull(resolver.openOutputStream(uri)).use { it.write("generated invalid image".toByteArray()) }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -50,11 +51,12 @@ class CorruptPhotoInfoTest {
             waitForText("luma-broken.jpg")
             compose.onNodeWithText("image/jpeg").assertExists()
             compose.onNodeWithText("Camera model").assertDoesNotExist()
-            check(resolver.delete(uri, null, null) == 1)
+            removed = resolver.delete(uri, null, null) == 1
+            check(removed)
             waitForText("This photo is no longer available.")
             compose.onNodeWithText("luma-broken.jpg").assertDoesNotExist()
         } finally {
-            resolver.delete(uri, null, null)
+            if (!removed) resolver.delete(uri, null, null)
         }
     }
 

@@ -34,6 +34,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.MediaSummary
 import com.luma.photos.core.Outcome
+import com.luma.photos.core.PhotoInfo
 import com.luma.photos.core.Revision
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
@@ -64,6 +65,36 @@ class LibraryScreenTest {
 
     private val zone = ZoneId.of("UTC")
     private val session = TestSession()
+
+    @Test
+    fun openInfoCancelsOptionalReadAndForgetsIndexedFieldsOnGrantLoss() {
+        val stopped = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val source =
+            object : LibrarySession by session {
+                override fun photoInfo(
+                    ref: MediaRef,
+                    scope: AccessScope,
+                ) = kotlinx.coroutines.flow.flow {
+                    val info = PhotoInfo("generated-fixture.jpg", "image/jpeg", 10, null, null, null, null)
+                    emit(Outcome.Ok(info))
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        stopped.complete(Unit)
+                    }
+                }
+            }
+        val model = LibraryViewModel(source, SavedStateHandle())
+        session.access.value = available(1, AccessKind.SELECTED)
+        model.selectPhoto(session.item.summary.ref)
+        compose.setContent { libraryScreen(model, {}, {}, zone) }
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("generated-fixture.jpg").assertExists()
+        compose.runOnIdle { session.access.value = LibraryAccess.Denied }
+        compose.waitUntil { stopped.isCompleted }
+        compose.onNodeWithText("generated-fixture.jpg").assertDoesNotExist()
+        compose.onNodeWithText("Photo information").assertDoesNotExist()
+    }
 
     @Test
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
