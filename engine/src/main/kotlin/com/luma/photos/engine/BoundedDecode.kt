@@ -1,5 +1,7 @@
 package com.luma.photos.engine
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.RejectedExecutionException
 import kotlin.coroutines.resume
@@ -16,11 +18,13 @@ internal class BoundedDecode(
 
     private var limit = initialLimit
     private var running = 0
+    private val capacityVersion = MutableStateFlow(0L)
 
     @Synchronized
     fun setLimit(value: Int) {
         require(value in 1..MAX_DECODE_WORKERS)
         limit = value
+        capacityVersion.value++
     }
 
     @Synchronized
@@ -33,15 +37,32 @@ internal class BoundedDecode(
     @Synchronized
     private fun release() {
         running--
+        capacityVersion.value++
     }
 
     suspend fun <T : Any> run(
         cancel: () -> Unit,
         discard: (T) -> Unit,
+        waitForSlot: Boolean = false,
+        work: () -> T,
+    ): T? {
+        do {
+            val version = capacityVersion.value
+            if (tryAcquire()) break
+            if (!waitForSlot) return null
+            capacityVersion.first { it != version }
+        } while (true)
+        return submit(cancel, discard, work)
+    }
+
+    private suspend fun <T : Any> submit(
+        cancel: () -> Unit,
+        discard: (T) -> Unit,
         work: () -> T,
     ): T? =
         suspendCancellableCoroutine { continuation ->
-            if (!continuation.isActive || !tryAcquire()) {
+            if (!continuation.isActive) {
+                release()
                 continuation.resume(null)
                 return@suspendCancellableCoroutine
             }

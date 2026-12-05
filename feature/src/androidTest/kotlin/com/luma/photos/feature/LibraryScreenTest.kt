@@ -52,6 +52,16 @@ class LibraryScreenTest {
     private val session = TestSession()
 
     @Test
+    fun prefetchReversesAndClampsToLoadedNeighbors() {
+        assertEquals(listOf(11, 12), prefetchIndices(10, true, 30).toList())
+        assertEquals(listOf(9, 8), prefetchIndices(10, false, 30).toList())
+        assertEquals(emptyList<Int>(), prefetchIndices(0, false, 30).toList())
+        assertEquals(emptyList<Int>(), prefetchIndices(29, true, 30).toList())
+        assertEquals(512, previewSide(700))
+        assertEquals(233, previewSide(233))
+    }
+
+    @Test
     fun timelineLevelsAreAccessibleAndRevocationRemovesDisplayedEntries() {
         val viewModel = LibraryViewModel(session, SavedStateHandle())
         var permissionRequests = 0
@@ -128,6 +138,7 @@ class LibraryScreenTest {
     )
 
     private class TestSession : LibrarySession {
+        override val prefetchEnabled = MutableStateFlow(false)
         override val access = MutableStateFlow<LibraryAccess>(LibraryAccess.Denied)
         var entries = true
         var requestedAnchor: TimelinePosition? = null

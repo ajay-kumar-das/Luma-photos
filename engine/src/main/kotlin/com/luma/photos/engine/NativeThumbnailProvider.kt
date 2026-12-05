@@ -27,6 +27,7 @@ class NativeThumbnailProvider(
     private val access: NativeMediaAccessPolicy,
     initialScope: AccessScope,
     initialLimits: ResourceLimits,
+    private val waitForDecodeSlot: Boolean = false,
 ) : ThumbnailProvider<Bitmap>, AutoCloseable {
     private val executor = DecodeExecutor(MAX_DECODE_WORKERS)
     private val decoder = BoundedDecode(executor, initialLimits.decodePermits)
@@ -59,6 +60,7 @@ class NativeThumbnailProvider(
         val signal = CancellationSignal()
         val result =
             decoder.run(
+                waitForSlot = waitForDecodeSlot,
                 cancel = signal::cancel,
                 discard = { result: Outcome<Bitmap> -> if (result is Outcome.Ok) result.value.recycle() },
             ) {

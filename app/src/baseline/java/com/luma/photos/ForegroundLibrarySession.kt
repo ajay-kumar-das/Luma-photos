@@ -24,6 +24,7 @@ import com.luma.photos.feature.LibrarySession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
@@ -34,6 +35,7 @@ internal class ForegroundLibrarySession(
     private val context: Context,
     private val dependencies: LibraryDependencies,
 ) : LibrarySession {
+    override val prefetchEnabled = MutableStateFlow(false)
     private val stateLock = Any()
     private val presentation = ForegroundCatalogState()
     override val access = presentation.access
@@ -74,13 +76,14 @@ internal class ForegroundLibrarySession(
                 authorizer,
                 authorizer.scope(),
                 ResourceLimits(0, 1, false),
+                waitForDecodeSlot = true,
             )
         previews = previewSession
         val monitor =
             AndroidResourceMonitor(context) { snapshot ->
                 val limits = ResourcePolicy.evaluate(snapshot)
-                val budget = limits.cacheBytes.coerceAtMost(PREVIEW_CACHE_BYTES)
-                previewSession.updateLimits(limits.copy(cacheBytes = budget))
+                previewSession.updateLimits(limits)
+                prefetchEnabled.value = snapshot.visible && !snapshot.batterySaver && limits.decodePermits > 1
             }
         try {
             monitor.start()
@@ -93,6 +96,7 @@ internal class ForegroundLibrarySession(
                 presentation.hide()
             }
             changes.close()
+            prefetchEnabled.value = false
             previews = null
             try {
                 monitor.close()
@@ -227,6 +231,5 @@ internal class ForegroundLibrarySession(
 
     private companion object {
         const val COALESCE_MS = 150L
-        const val PREVIEW_CACHE_BYTES = 2L * 1024 * 1024
     }
 }

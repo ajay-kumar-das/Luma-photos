@@ -99,7 +99,12 @@ class BoundedDecodeTest {
                 job.cancelAndJoin()
                 assertTrue(cancellation.await(5, TimeUnit.SECONDS))
                 assertNull(decode.run({}, {}) { "second" })
+                val next = async(start = CoroutineStart.UNDISPATCHED) {
+                    decode.run({}, {}, waitForSlot = true) { "after cancellation" }
+                }
+                assertTrue(!next.isCompleted)
                 release.countDown()
+                assertEquals("after cancellation", withTimeout(5000) { next.await() })
                 assertTrue(discarded.await(5, TimeUnit.SECONDS))
                 executor.close()
             } finally {

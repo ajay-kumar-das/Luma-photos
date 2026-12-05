@@ -31,6 +31,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -131,6 +134,7 @@ private fun timelineGrid(
     val items = timeline.collectAsLazyPagingItems()
     val grid = rememberLazyGridState()
     rememberViewport(viewModel, grid, items)
+    prefetchTimeline(viewModel, grid, items, access.scope)
 
     when {
         items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -189,9 +193,11 @@ private fun timelineTile(
     previews: ThumbnailProvider<Bitmap>,
 ) {
     val item = entry.media.summary
-    val bitmap by key(item.ref, scope) {
+    var side by remember { mutableIntStateOf(0) }
+    val bitmap by key(item.ref, scope, side) {
         produceState<Bitmap?>(null) {
-            val request = ThumbnailRequest(item.ref, ThumbnailSize(PREVIEW_DIMENSION, PREVIEW_DIMENSION), scope)
+            if (side == 0) return@produceState
+            val request = ThumbnailRequest(item.ref, ThumbnailSize(side, side), scope)
             val result = previews.load(request)
             value = (result as? Outcome.Ok)?.value
         }
@@ -204,7 +210,11 @@ private fun timelineTile(
             else -> stringResource(R.string.library_photo, caption)
         }
     Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1f)
+                .onSizeChanged { side = previewSide(it.width) }
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
             bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             if (item.kind == MediaKind.VIDEO) {
                 Text(
@@ -248,4 +258,3 @@ private fun libraryStatus(
 
 private const val PHOTO_CELL_DP = 96
 private const val GROUP_CELL_DP = 140
-private const val PREVIEW_DIMENSION = 128
