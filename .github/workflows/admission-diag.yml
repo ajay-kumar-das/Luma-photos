@@ -1,0 +1,49 @@
+name: API 29 admission diagnosis
+on:
+  push:
+    branches: [diagnostic/pr13-api29-admission]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [0eccc74f46b093dbf77992b65160ac509830346d, cf031462689a09f311e49f414241b6edd41e2fc6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        with:
+          path: app-src
+          ref: ${{ matrix.rev }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          cd app-src
+          python3 ../harness/tools/admission-diag.py
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;35.0.0"
+          ./gradlew :app:assembleBaselineDebug :app:assembleBaselineDebugAndroidTest -PaiEmulator=true
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 29
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash harness/tools/admission-diag.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admission-${{ matrix.rev }}
+          path: admission-*.txt
