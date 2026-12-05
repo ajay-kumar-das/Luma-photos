@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luma.photos.core.AccessScope
@@ -65,30 +66,48 @@ internal fun photoViewer(
                     }
                 }
             }
-            when (val image = result) {
-                is Outcome.Ok -> key(ref, scope, image.value) { zoomablePhoto(image.value, close) { showInfo = true } }
-                is Outcome.Error -> {
-                    val missing = image.reason in unavailable
-                    val message = if (missing) R.string.viewer_unavailable else R.string.viewer_failed
-                    Text(stringResource(message))
-                }
-                null -> {
-                    val denied = access == LibraryAccess.Denied || access is LibraryAccess.Failed
-                    Text(stringResource(if (denied) R.string.viewer_unavailable else R.string.viewer_loading))
+            val visibility = if (showInfo) Modifier.clearAndSetSemantics {} else Modifier
+            Box(visibility.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when (val image = result) {
+                    is Outcome.Ok ->
+                        key(ref, scope, image.value) {
+                            zoomablePhoto(image.value, close, showInfo) { showInfo = true }
+                        }
+                    else -> viewerStatus(image as? Outcome.Error, access)
                 }
             }
-            if (scope != null) {
+            if (scope != null && !showInfo) {
                 val position = Modifier.align(Alignment.TopEnd).safeDrawingPadding()
                 Button(onClick = { showInfo = true }, modifier = position) {
                     Text(stringResource(R.string.photo_info))
                 }
-                if (showInfo) key(ref, scope) { infoSheet(remember { info(ref, scope) }) { showInfo = false } }
             }
-            Button(onClick = close, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
-                Text(stringResource(R.string.viewer_back))
+            if (!showInfo) {
+                Button(onClick = close, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
+                    Text(stringResource(R.string.viewer_back))
+                }
+            }
+            if (showInfo && scope != null) {
+                val source = remember(ref, scope) { info(ref, scope) }
+                infoSheet(source) { showInfo = false }
             }
         }
     }
+}
+
+@Composable
+private fun viewerStatus(
+    error: Outcome.Error?,
+    access: LibraryAccess,
+) {
+    val message =
+        when {
+            error?.reason in unavailable -> R.string.viewer_unavailable
+            error != null -> R.string.viewer_failed
+            access == LibraryAccess.Denied || access is LibraryAccess.Failed -> R.string.viewer_unavailable
+            else -> R.string.viewer_loading
+        }
+    Text(stringResource(message))
 }
 
 private val unavailable = setOf(Failure.DENIED, Failure.STALE, Failure.MISSING)

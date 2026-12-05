@@ -126,6 +126,11 @@ class LibraryResumeTest {
         val before = tile.fetchSemanticsNode().boundsInRoot
         tile.performClick()
         waitForRed("Full-screen photo")
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Photo information").assertExists()
+        scenario.recreate()
+        waitForRed("Full-screen photo")
+        compose.onNodeWithText("Photo information").assertDoesNotExist()
         verifyInfoGestures()
         verifyViewerGestures()
         val photo = compose.onNodeWithContentDescription("Full-screen photo")

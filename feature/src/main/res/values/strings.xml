@@ -50,4 +50,5 @@
     <string name="info_shutter">Exposure time (s)</string>
     <string name="info_pixels">%1$d px</string>
     <string name="info_bytes">%1$d bytes</string>
+    <string name="info_close">Close photo information</string>
 </resources>
