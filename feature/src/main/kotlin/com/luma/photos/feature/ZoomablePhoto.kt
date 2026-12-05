@@ -36,10 +36,12 @@ private const val ZOOM_STEP = 2f
 internal fun zoomablePhoto(
     bitmap: Bitmap,
     close: () -> Unit,
+    info: () -> Unit,
 ) {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val frame = remember(viewport, bitmap) { PhotoFrame(viewport, IntSize(bitmap.width, bitmap.height)) }
     var pose by remember(frame) { mutableStateOf(PhotoTransform()) }
+    val onInfo by rememberUpdatedState(info)
     val onClose by rememberUpdatedState(close)
     val photo = stringResource(R.string.viewer_photo)
     val level = stringResource(R.string.viewer_zoom_level, (pose.scale * PERCENT).roundToInt())
@@ -49,7 +51,7 @@ internal fun zoomablePhoto(
                 contentDescription = photo
                 stateDescription = level
             }.pointerInput(frame) {
-                photoGestures(frame, { pose }, { pose = it }, { onClose() })
+                photoGestures(frame, { pose }, { pose = it }, { onClose() }, { onInfo() })
             },
         ) {
             Image(

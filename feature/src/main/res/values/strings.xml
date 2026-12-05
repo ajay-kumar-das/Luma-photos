@@ -29,4 +29,25 @@
     <string name="viewer_zoom_out">Zoom out</string>
     <string name="viewer_reset">Reset zoom</string>
     <string name="viewer_zoom_level">%1$d%% zoom</string>
+    <string name="photo_info">Info</string>
+    <string name="photo_info_title">Photo information</string>
+    <string name="photo_info_unavailable">Photo information is unavailable.</string>
+    <string name="photo_info_loading">Loading photo information…</string>
+    <string name="info_name">Filename</string>
+    <string name="info_type">MIME type</string>
+    <string name="info_extension">Extension</string>
+    <string name="info_size">Size</string>
+    <string name="info_width">Width</string>
+    <string name="info_height">Height</string>
+    <string name="info_taken">Captured</string>
+    <string name="info_folder">Folder</string>
+    <string name="info_make">Camera make</string>
+    <string name="info_model">Camera model</string>
+    <string name="info_lens">Lens</string>
+    <string name="info_focal">Focal length (mm)</string>
+    <string name="info_iso">ISO</string>
+    <string name="info_aperture">Aperture (f-number)</string>
+    <string name="info_shutter">Exposure time (s)</string>
+    <string name="info_pixels">%1$d px</string>
+    <string name="info_bytes">%1$d bytes</string>
 </resources>

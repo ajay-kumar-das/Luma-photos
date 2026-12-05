@@ -54,6 +54,11 @@ class AndroidMediaCatalog(private val context: Context) {
             }
         }
 
+    fun photoInfo(
+        ref: MediaRef,
+        live: () -> Boolean,
+    ) = readPhotoInfo(resolver, ref, live)
+
     suspend fun authorize(ref: MediaRef): Outcome<Unit> = cancellableQuery { authorize(ref, it) }
 
     fun authorize(
