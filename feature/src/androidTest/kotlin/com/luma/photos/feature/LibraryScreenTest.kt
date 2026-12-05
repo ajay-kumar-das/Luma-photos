@@ -66,6 +66,7 @@ class LibraryScreenTest {
     private val session = TestSession()
 
     @Test
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     fun zoomAndPanReuseOneReadUntilTheAccessScopeChanges() {
         var reads = 0
         val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
