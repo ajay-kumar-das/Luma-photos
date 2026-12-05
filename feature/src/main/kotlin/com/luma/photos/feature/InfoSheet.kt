@@ -59,7 +59,7 @@ internal fun infoSheet(
 private fun infoRows(info: PhotoInfo) {
     infoRow(R.string.info_name, info.name)
     infoRow(R.string.info_type, info.mime)
-    infoRow(R.string.info_extension, info.name?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() })
+    infoRow(R.string.info_extension, info.extension)
     infoRow(R.string.info_size, info.bytes?.let { stringResource(R.string.info_bytes, it) })
     infoRow(R.string.info_width, info.width?.let { stringResource(R.string.info_pixels, it) })
     infoRow(R.string.info_height, info.height?.let { stringResource(R.string.info_pixels, it) })

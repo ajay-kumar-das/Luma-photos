@@ -15,6 +15,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.PhotoInfo
+import com.luma.photos.core.relativePhotoFolder
 import kotlinx.coroutines.flow.flow
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
@@ -84,14 +85,14 @@ private suspend fun <T> AndroidMediaCatalog.guardedInfo(
 
 private fun Cursor.photoInfo(): PhotoInfo {
     fun value(column: String) = getString(getColumnIndexOrThrow(column))?.takeIf { it.isNotBlank() }
-    val folder = value(MediaColumns.RELATIVE_PATH)?.takeUnless { it.startsWith('/') || ".." in it.split('/') }
+    val folder = relativePhotoFolder(value(MediaColumns.RELATIVE_PATH))
     return PhotoInfo(
         value(MediaColumns.DISPLAY_NAME)?.substringAfterLast('/'),
         value(MediaColumns.MIME_TYPE),
         value(MediaColumns.SIZE)?.toLongOrNull()?.takeIf { it >= 0 },
         value(MediaColumns.WIDTH)?.toLongOrNull()?.takeIf { it > 0 },
         value(MediaColumns.HEIGHT)?.toLongOrNull()?.takeIf { it > 0 },
-        value(MediaColumns.DATE_TAKEN)?.toLongOrNull()?.takeIf { it > 0 },
+        value(MediaColumns.DATE_TAKEN)?.toLongOrNull()?.takeIf { it != 0L },
         folder,
     )
 }
