@@ -10,9 +10,13 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -21,7 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.Lifecycle
@@ -31,9 +35,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 class LibraryResumeTest {
     @get:Rule
@@ -45,13 +46,7 @@ class LibraryResumeTest {
         val context = instrumentation.targetContext
         val scenario = compose.activityRule.scenario
         scenario.moveToState(Lifecycle.State.CREATED)
-        val permissions =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                listOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
-            } else {
-                listOf(READ_EXTERNAL_STORAGE)
-            }
-        permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
+        grantLibraryAccess(instrumentation)
         val resolver = context.contentResolver
         val instant = Instant.parse("2020-08-17T12:00:00Z")
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -66,18 +61,23 @@ class LibraryResumeTest {
         val neighbors = mutableListOf<Uri>()
         var removed = false
         try {
-            publishRedJpeg(resolver, uri, instant)
+            publishRedJpeg(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             seedNeighbors(resolver, collection, instant, neighbors)
-            val label = publishedLabel(resolver, uri)
+            val prefix = "${MediaStore.VOLUME_EXTERNAL_PRIMARY}:${android.content.ContentUris.parseId(uri)}:"
+            val tile =
+                SemanticsMatcher("generated target photo") {
+                    it.config.getOrNull(SemanticsProperties.TestTag).orEmpty().startsWith(prefix)
+                }
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNode(hasScrollAction()).performScrollToIndex(NEIGHBORS_PER_SIDE)
-            waitForRed(label)
-            viewerRoundTrip(label)
-            compose.onNodeWithContentDescription(label).performClick()
+            compose.onNode(tile).assertDoesNotExist()
+            compose.onNode(hasScrollAction()).performScrollToNode(tile)
+            waitForRed(tile)
+            viewerRoundTrip(tile)
+            compose.onNode(tile).performClick()
             waitForRed("Full-screen photo")
             compose.onNodeWithText("Zoom in").performClick()
             removed = resolver.delete(uri, null, null) == 1
@@ -92,12 +92,23 @@ class LibraryResumeTest {
                 val empty = compose.onAllNodesWithText("No accessible photos or videos.").fetchSemanticsNodes()
                 val photos = compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes()
                 (empty.isNotEmpty() || photos.isNotEmpty()) &&
-                    compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()
+                    compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty()
             }
         } finally {
             if (!removed) resolver.delete(uri, null, null)
             neighbors.forEach { resolver.delete(it, null, null) }
         }
+    }
+
+    private fun grantLibraryAccess(instrumentation: android.app.Instrumentation) {
+        val permissions =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
+            } else {
+                listOf(READ_EXTERNAL_STORAGE)
+            }
+        val app = instrumentation.targetContext.packageName
+        permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(app, it) }
     }
 
     private fun seedNeighbors(
@@ -118,14 +129,14 @@ class LibraryResumeTest {
                 }
             val neighbor = checkNotNull(resolver.insert(collection, values))
             owned.add(neighbor)
-            publishRedJpeg(resolver, neighbor, captured)
+            publishRedJpeg(resolver, neighbor)
             resolver.update(neighbor, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         }
     }
 
-    private fun viewerRoundTrip(label: String) {
+    private fun viewerRoundTrip(matcher: SemanticsMatcher) {
         val scenario = compose.activityRule.scenario
-        val tile = compose.onNodeWithContentDescription(label)
+        val tile = compose.onNode(matcher)
         val before = tile.fetchSemanticsNode().boundsInRoot
         tile.performClick()
         waitForRed("Full-screen photo")
@@ -150,7 +161,7 @@ class LibraryResumeTest {
             moveTo(Offset(center.x, height * SWIPE_END))
             up()
         }
-        waitForRed(label)
+        waitForRed(matcher)
         assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
         tile.performClick()
         waitForRed("Full-screen photo")
@@ -159,7 +170,7 @@ class LibraryResumeTest {
         waitForRed("Full-screen photo")
         compose.onNodeWithText("Reset zoom").assertIsNotEnabled()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        waitForRed(label)
+        waitForRed(matcher)
         assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
     }
 
@@ -201,35 +212,20 @@ class LibraryResumeTest {
         compose.onNodeWithText("Reset zoom").assertIsNotEnabled()
     }
 
-    private fun waitForRed(label: String) {
+    private fun waitForRed(label: String) = waitForRed(hasContentDescription(label))
+
+    private fun waitForRed(matcher: SemanticsMatcher) {
         try {
             compose.waitUntil(LOAD_TIMEOUT_MS) {
-                val nodes = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes()
+                val nodes = compose.onAllNodes(matcher).fetchSemanticsNodes()
                 if (nodes.isEmpty()) return@waitUntil false
-                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+                val pixels = compose.onNode(matcher).captureToImage().toPixelMap()
                 val center = pixels[pixels.width / 2, pixels.height / 2]
                 center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
             }
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
-            throw AssertionError("Expected generated JPEG in $label. " + compose.onRoot().printToString(), timeout)
+            throw AssertionError("Expected generated JPEG in $matcher. " + compose.onRoot().printToString(), timeout)
         }
-    }
-
-    private fun publishedLabel(
-        resolver: ContentResolver,
-        uri: Uri,
-    ): String {
-        val columns = arrayOf(MediaStore.Images.Media.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED)
-        val instant =
-            checkNotNull(resolver.query(uri, columns, null, null, null)).use {
-                check(it.moveToFirst())
-                if (it.getLong(0) > 0) Instant.ofEpochMilli(it.getLong(0)) else Instant.ofEpochSecond(it.getLong(1))
-            }
-        return "Photo, " +
-            DateTimeFormatter
-                .ofLocalizedDate(FormatStyle.MEDIUM)
-                .withZone(ZoneId.systemDefault())
-                .format(instant)
     }
 
     private companion object {
