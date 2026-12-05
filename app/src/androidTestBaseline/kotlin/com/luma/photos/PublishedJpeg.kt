@@ -2,7 +2,12 @@ package com.luma.photos
 
 import android.content.ContentResolver
 import android.graphics.Bitmap
+import android.media.ExifInterface
 import android.net.Uri
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private const val LANDMARK_X = 0.7f
 private const val LANDMARK_RADIUS = 0.04f
@@ -12,6 +17,7 @@ private const val FIXTURE_SIZE = 64
 internal fun publishRedJpeg(
     resolver: ContentResolver,
     uri: Uri,
+    captured: Instant? = null,
 ) {
     val bitmap = Bitmap.createBitmap(FIXTURE_SIZE, FIXTURE_SIZE, Bitmap.Config.ARGB_8888)
     try {
@@ -28,5 +34,21 @@ internal fun publishRedJpeg(
         }
     } finally {
         bitmap.recycle()
+    }
+    if (captured != null) writeCaptureDate(resolver, uri, captured)
+}
+
+private fun writeCaptureDate(
+    resolver: ContentResolver,
+    uri: Uri,
+    captured: Instant,
+) {
+    val timestamp =
+        DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)
+            .withZone(ZoneOffset.UTC).format(captured)
+    checkNotNull(resolver.openFileDescriptor(uri, "rw")).use {
+        val exif = ExifInterface(it.fileDescriptor)
+        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, timestamp)
+        exif.saveAttributes()
     }
 }

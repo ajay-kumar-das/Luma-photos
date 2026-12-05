@@ -83,7 +83,12 @@ class LibraryScreenTest {
         val model = LibraryViewModel(counted, SavedStateHandle())
         session.access.value = available(1, AccessKind.FULL)
         model.selectPhoto(session.item.summary.ref)
-        compose.setContent { libraryScreen(model, {}, {}, zone) }
+        lateinit var inputMode: androidx.compose.ui.input.InputModeManager
+        compose.setContent {
+            inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+            libraryScreen(model, {}, {}, zone)
+        }
+        compose.runOnIdle { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
         val zoom = compose.onNodeWithText("Zoom in")
         zoom.performSemanticsAction(SemanticsActions.RequestFocus)
         zoom.performKeyInput { pressKey(Key.Enter) }

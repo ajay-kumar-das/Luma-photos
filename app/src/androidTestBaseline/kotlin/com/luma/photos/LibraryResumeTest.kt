@@ -53,7 +53,7 @@ class LibraryResumeTest {
             }
         permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
         val resolver = context.contentResolver
-        val instant = Instant.parse("2040-08-17T12:00:00Z")
+        val instant = Instant.parse("2020-08-17T12:00:00Z")
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values =
             ContentValues().apply {
@@ -66,7 +66,7 @@ class LibraryResumeTest {
         val neighbors = mutableListOf<Uri>()
         var removed = false
         try {
-            publishRedJpeg(resolver, uri)
+            publishRedJpeg(resolver, uri, instant)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             seedNeighbors(resolver, collection, instant, neighbors)
             val label = publishedLabel(resolver, uri)
@@ -108,17 +108,17 @@ class LibraryResumeTest {
     ) {
         for (index in -NEIGHBORS_PER_SIDE..NEIGHBORS_PER_SIDE) {
             if (index == 0) continue
+            val captured = date.plus(index.toLong(), java.time.temporal.ChronoUnit.DAYS)
             val values =
                 ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "luma-neighbor-$index.jpg")
                     put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                    val captured = date.plus(index.toLong(), java.time.temporal.ChronoUnit.DAYS)
                     put(MediaStore.Images.Media.DATE_TAKEN, captured.toEpochMilli())
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
             val neighbor = checkNotNull(resolver.insert(collection, values))
             owned.add(neighbor)
-            publishRedJpeg(resolver, neighbor)
+            publishRedJpeg(resolver, neighbor, captured)
             resolver.update(neighbor, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         }
     }
