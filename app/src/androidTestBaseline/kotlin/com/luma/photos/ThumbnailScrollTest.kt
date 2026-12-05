@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineLevel
@@ -112,7 +113,10 @@ class ThumbnailScrollTest {
             this.access.value == access
         }
 
-        override suspend fun load(request: ThumbnailRequest): Outcome<Bitmap> {
+        override suspend fun load(
+            request: ThumbnailRequest,
+            admission: DecodeAdmission,
+        ): Outcome<Bitmap> {
             highestRow = maxOf(highestRow, request.ref.id.rowId)
             if (request.ref.id.rowId == 1L) firstRequests++
             sides += request.size.width

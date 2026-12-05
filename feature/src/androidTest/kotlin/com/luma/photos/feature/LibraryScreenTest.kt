@@ -19,6 +19,7 @@ import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.CatalogItem
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaIncarnation
@@ -63,7 +64,11 @@ class LibraryScreenTest {
             var admitted = 0
             val gated =
                 object : LibrarySession by session {
-                    override suspend fun load(request: ThumbnailRequest): Outcome<android.graphics.Bitmap> {
+                    override suspend fun load(
+                        request: ThumbnailRequest,
+                        admission: DecodeAdmission,
+                    ): Outcome<android.graphics.Bitmap> {
+                        assertEquals(if (admitted == 0) DecodeAdmission.IF_AVAILABLE else DecodeAdmission.WAIT_FOR_SLOT, admission)
                         admitted++
                         if (admitted == 1) awaitCancellation()
                         return Outcome.Error(Failure.MISSING)
@@ -191,7 +196,10 @@ class LibraryScreenTest {
 
         override fun refresh(hide: Boolean) = Unit
 
-        override suspend fun load(request: ThumbnailRequest) = Outcome.Error(Failure.MISSING)
+        override suspend fun load(
+            request: ThumbnailRequest,
+            admission: DecodeAdmission,
+        ) = Outcome.Error(Failure.MISSING)
 
         override fun timeline(
             access: LibraryAccess.Available,

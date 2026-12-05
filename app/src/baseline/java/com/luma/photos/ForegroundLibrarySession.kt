@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.CancellationSignal
 import androidx.paging.PagingData
 import com.luma.photos.core.AccessScope
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
@@ -76,7 +77,6 @@ internal class ForegroundLibrarySession(
                 authorizer,
                 authorizer.scope(),
                 ResourceLimits(0, 1, false),
-                waitForDecodeSlot = true,
             )
         previews = previewSession
         val monitor =
@@ -215,8 +215,11 @@ internal class ForegroundLibrarySession(
         }
     }
 
-    override suspend fun load(request: ThumbnailRequest): Outcome<Bitmap> {
-        return previews?.load(request) ?: Outcome.Error(Failure.STALE)
+    override suspend fun load(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap> {
+        return previews?.load(request, admission) ?: Outcome.Error(Failure.STALE)
     }
 
     private fun stillAuthorized(

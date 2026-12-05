@@ -5,7 +5,6 @@ import android.Manifest.permission.READ_MEDIA_IMAGES
 import android.Manifest.permission.READ_MEDIA_VIDEO
 import android.content.ContentResolver
 import android.content.ContentValues
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -99,25 +98,8 @@ class LibraryResumeTest {
                 .format(instant)
     }
 
-    private fun publishRedJpeg(
-        resolver: ContentResolver,
-        uri: Uri,
-    ) {
-        val bitmap = Bitmap.createBitmap(FIXTURE_SIZE, FIXTURE_SIZE, Bitmap.Config.ARGB_8888)
-        try {
-            bitmap.eraseColor(android.graphics.Color.RED)
-            checkNotNull(resolver.openOutputStream(uri)).use {
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it))
-            }
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
     private companion object {
         const val LOAD_TIMEOUT_MS = 30_000L
-        const val JPEG_QUALITY = 90
-        const val FIXTURE_SIZE = 64
         const val COLOR_HIGH = 0.8f
         const val COLOR_LOW = 0.2f
     }

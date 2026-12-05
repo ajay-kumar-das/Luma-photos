@@ -8,6 +8,8 @@ data class ThumbnailSize(val width: Int, val height: Int) {
     }
 }
 
+enum class DecodeAdmission { WAIT_FOR_SLOT, IF_AVAILABLE }
+
 data class ThumbnailRequest(val ref: MediaRef, val size: ThumbnailSize, val scope: AccessScope)
 
 /**

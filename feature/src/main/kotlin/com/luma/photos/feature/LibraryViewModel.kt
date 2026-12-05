@@ -7,10 +7,12 @@ import androidx.lifecycle.ViewModel
 import androidx.paging.PagingData
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaKind
-import com.luma.photos.core.ThumbnailProvider
+import com.luma.photos.core.Outcome
+import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
 import com.luma.photos.core.TimelinePosition
@@ -29,7 +31,12 @@ sealed interface LibraryAccess {
     data class Failed(val reason: Failure) : LibraryAccess
 }
 
-interface LibrarySession : ThumbnailProvider<Bitmap> {
+interface LibrarySession {
+    suspend fun load(
+        request: ThumbnailRequest,
+        admission: DecodeAdmission,
+    ): Outcome<Bitmap>
+
     val prefetchEnabled: StateFlow<Boolean>
     val access: StateFlow<LibraryAccess>
 

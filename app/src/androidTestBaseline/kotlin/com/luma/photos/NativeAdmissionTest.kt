@@ -1,0 +1,110 @@
+package com.luma.photos
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.os.CancellationSignal
+import android.provider.MediaStore
+import androidx.test.platform.app.InstrumentationRegistry
+import com.luma.photos.core.AccessKind
+import com.luma.photos.core.AccessScope
+import com.luma.photos.core.DecodeAdmission
+import com.luma.photos.core.Failure
+import com.luma.photos.core.MediaId
+import com.luma.photos.core.MediaIncarnation
+import com.luma.photos.core.MediaKind
+import com.luma.photos.core.MediaRef
+import com.luma.photos.core.Outcome
+import com.luma.photos.core.ResourceLimits
+import com.luma.photos.core.Revision
+import com.luma.photos.core.ThumbnailRequest
+import com.luma.photos.core.ThumbnailSize
+import com.luma.photos.engine.NativeMediaAccessPolicy
+import com.luma.photos.engine.NativeThumbnailProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class NativeAdmissionTest {
+    @Test
+    fun cancelledWorkerUnderReducedCapacitySkipsPrefetchAndRecoversVisibleDecode() =
+        runBlocking {
+            val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+            val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+            val values =
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "luma-admission.jpg")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(volume), values))
+            try {
+                publishRedJpeg(resolver, uri)
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                val policy = HeldWorkerPolicy()
+                val ref =
+                    MediaRef(MediaId(volume, ContentUris.parseId(uri)), Revision("test", 1, 0, 1), MediaIncarnation(MediaKind.IMAGE, 1))
+                val request = ThumbnailRequest(ref, ThumbnailSize(64, 64), policy.scope())
+                NativeThumbnailProvider(resolver, policy, request.scope, ResourceLimits(0, 2, false)).use { provider ->
+                    try {
+                        val held = async(start = CoroutineStart.UNDISPATCHED) { provider.load(request, DecodeAdmission.WAIT_FOR_SLOT) }
+                        val signal = withTimeout(5000) { policy.started.await() }
+                        provider.updateLimits(ResourceLimits(0, 1, false))
+                        held.cancelAndJoin()
+                        assertTrue(signal.isCanceled)
+                        val visible = async(start = CoroutineStart.UNDISPATCHED) { provider.load(request, DecodeAdmission.WAIT_FOR_SLOT) }
+                        val speculative = request.copy(size = ThumbnailSize(32, 32))
+                        assertEquals(
+                            Outcome.Error(Failure.RETRYABLE),
+                            withTimeout(5000) { provider.load(speculative, DecodeAdmission.IF_AVAILABLE) },
+                        )
+                        assertFalse(visible.isCompleted)
+                        assertEquals(1, policy.calls.get())
+                        policy.release.countDown()
+                        assertTrue(withTimeout(10000) { visible.await() } is Outcome.Ok)
+                        assertEquals(2, policy.calls.get())
+                    } finally {
+                        policy.release.countDown()
+                    }
+                }
+            } finally {
+                resolver.delete(uri, null, null)
+            }
+            Unit
+        }
+
+    private class HeldWorkerPolicy : NativeMediaAccessPolicy {
+        val calls = AtomicInteger()
+        val started = CompletableDeferred<CancellationSignal>()
+        val release = CountDownLatch(1)
+
+        override suspend fun scope() = AccessScope(1, AccessKind.FULL)
+
+        override suspend fun authorize(
+            ref: MediaRef,
+            scope: AccessScope,
+        ) = Outcome.Ok(Unit)
+
+        override fun authorizeForDecode(
+            ref: MediaRef,
+            scope: AccessScope,
+            signal: CancellationSignal,
+        ): Outcome<Unit> {
+            if (calls.incrementAndGet() == 1) {
+                started.complete(signal)
+                check(release.await(30, TimeUnit.SECONDS))
+                return Outcome.Error(Failure.RETRYABLE)
+            }
+            return Outcome.Ok(Unit)
+        }
+    }
+}

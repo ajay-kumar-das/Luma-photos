@@ -1,6 +1,7 @@
 package com.luma.photos.feature
 
 import android.graphics.Bitmap
+import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import kotlinx.coroutines.sync.Mutex
@@ -17,7 +18,7 @@ internal class LibraryPreviews(
 
     override suspend fun load(request: ThumbnailRequest) =
         lane(request).withLock {
-            permits.withPermit { session.load(request) }
+            permits.withPermit { session.load(request, DecodeAdmission.WAIT_FOR_SLOT) }
         }
 
     suspend fun prefetch(request: ThumbnailRequest) {
@@ -26,7 +27,7 @@ internal class LibraryPreviews(
         try {
             if (!permits.tryAcquire()) return
             try {
-                session.load(request)
+                session.load(request, DecodeAdmission.IF_AVAILABLE)
             } finally {
                 permits.release()
             }
