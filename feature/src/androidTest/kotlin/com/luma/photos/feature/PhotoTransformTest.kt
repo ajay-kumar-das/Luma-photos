@@ -7,6 +7,16 @@ import org.junit.Test
 
 class PhotoTransformTest {
     @Test
+    fun rotatingViewportChangesWhichAxisCanPan() {
+        val image = IntSize(600, 400)
+        val portrait = PhotoFrame(IntSize(300, 600), image)
+        val landscape = PhotoFrame(IntSize(600, 300), image)
+        val drag = Offset(1000f, 1000f)
+        assertEquals(Offset(150f, 0f), portrait.transform(PhotoTransform(), 2f, portrait.center, drag).offset)
+        assertEquals(Offset(150f, 150f), landscape.transform(PhotoTransform(), 2f, landscape.center, drag).offset)
+    }
+
+    @Test
     fun focalPointSurvivesScaleAndTranslationUntilActualContentReachesItsEdge() {
         val viewport = IntSize(400, 400)
         val frame = PhotoFrame(viewport, viewport)
@@ -27,7 +37,7 @@ class PhotoTransformTest {
             val wide = PhotoFrame(viewport, IntSize(8000, 200))
             val tall = PhotoFrame(viewport, IntSize(200, 8000))
             assertEquals(Offset(edge, 0f), wide.transform(PhotoTransform(), factor, wide.center, pan).offset)
-            assertEquals(Offset(0f, -edge), tall.transform(PhotoTransform(), factor, tall.center, pan).offset)
+            assertEquals(Offset(0f, 0f - edge), tall.transform(PhotoTransform(), factor, tall.center, pan).offset)
         }
     }
 }
