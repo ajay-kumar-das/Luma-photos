@@ -43,7 +43,11 @@ internal fun prefetchTimeline(
     }
 }
 
-internal fun prefetchIndices(edge: Int, forward: Boolean, count: Int): IntProgression =
+internal fun prefetchIndices(
+    edge: Int,
+    forward: Boolean,
+    count: Int,
+): IntProgression =
     if (forward) {
         (edge + 1)..minOf(edge + LOOKAHEAD, count - 1)
     } else {

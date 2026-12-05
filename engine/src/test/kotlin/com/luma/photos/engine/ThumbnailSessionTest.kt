@@ -41,6 +41,7 @@ class ThumbnailSessionTest {
             val image = Image(256L * 256 * 4)
             val catalog = ThumbnailSession(access, scope, budget, Image::bytes) {}
             var decodes = 0
+
             suspend fun visit(row: Long) {
                 val ref = request.ref.copy(id = request.ref.id.copy(rowId = row))
                 catalog.load(request.copy(ref = ref)) {

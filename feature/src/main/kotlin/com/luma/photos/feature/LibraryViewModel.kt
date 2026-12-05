@@ -54,6 +54,7 @@ class LibraryViewModel(
     private val mutableLevel = MutableStateFlow(initialLevel)
     val level: StateFlow<TimelineLevel> = mutableLevel
     val prefetchEnabled = session.prefetchEnabled
+
     @Volatile
     private var anchor = savedState.get<Bundle>("anchor")?.toPosition()
     private var offset = savedState.get<Float>("offset") ?: 0f

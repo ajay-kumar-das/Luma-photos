@@ -15,9 +15,10 @@ internal class LibraryPreviews(
     private val permits = Semaphore(2)
     private val lanes = Array(REQUEST_LANES) { Mutex() }
 
-    override suspend fun load(request: ThumbnailRequest) = lane(request).withLock {
-        permits.withPermit { session.load(request) }
-    }
+    override suspend fun load(request: ThumbnailRequest) =
+        lane(request).withLock {
+            permits.withPermit { session.load(request) }
+        }
 
     suspend fun prefetch(request: ThumbnailRequest) {
         val lane = lane(request)

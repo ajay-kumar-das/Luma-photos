@@ -28,14 +28,20 @@ import com.luma.photos.core.MediaSummary
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.Revision
 import com.luma.photos.core.ThumbnailRequest
+import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineAnchorResolution
 import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
 import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +56,32 @@ class LibraryScreenTest {
 
     private val zone = ZoneId.of("UTC")
     private val session = TestSession()
+
+    @Test
+    fun visibleRequestRecoversWhenItsSpeculativePredecessorIsCancelled() =
+        runBlocking {
+            var admitted = 0
+            val gated =
+                object : LibrarySession by session {
+                    override suspend fun load(request: ThumbnailRequest): Outcome<android.graphics.Bitmap> {
+                        admitted++
+                        if (admitted == 1) awaitCancellation()
+                        return Outcome.Error(Failure.MISSING)
+                    }
+                }
+            val previews = LibraryPreviews(gated)
+            val scope = AccessScope(1, AccessKind.FULL)
+            val request = ThumbnailRequest(session.item.summary.ref, ThumbnailSize(200, 200), scope)
+            previews.prefetch(request)
+            assertEquals(0, admitted)
+            session.prefetchEnabled.value = true
+            val speculative = async(start = CoroutineStart.UNDISPATCHED) { previews.prefetch(request) }
+            val visible = async(start = CoroutineStart.UNDISPATCHED) { previews.load(request) }
+            assertEquals(1, admitted)
+            speculative.cancelAndJoin()
+            assertEquals(Outcome.Error(Failure.MISSING), visible.await())
+            assertEquals(2, admitted)
+        }
 
     @Test
     fun prefetchReversesAndClampsToLoadedNeighbors() {
