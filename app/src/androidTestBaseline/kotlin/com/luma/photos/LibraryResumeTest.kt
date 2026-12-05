@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.Lifecycle
@@ -61,19 +63,23 @@ class LibraryResumeTest {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         val uri = checkNotNull(resolver.insert(collection, values))
+        val neighbors = mutableListOf<Uri>()
         var removed = false
         try {
             publishRedJpeg(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            seedNeighbors(resolver, collection, instant, neighbors)
             val label = publishedLabel(resolver, uri)
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
-                compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNode(hasScrollAction()).performScrollToIndex(NEIGHBORS_PER_SIDE)
             waitForRed(label)
             viewerRoundTrip(label)
             compose.onNodeWithContentDescription(label).performClick()
             waitForRed("Full-screen photo")
+            compose.onNodeWithText("Zoom in").performClick()
             removed = resolver.delete(uri, null, null) == 1
             assertTrue(removed)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
@@ -90,6 +96,30 @@ class LibraryResumeTest {
             }
         } finally {
             if (!removed) resolver.delete(uri, null, null)
+            neighbors.forEach { resolver.delete(it, null, null) }
+        }
+    }
+
+    private fun seedNeighbors(
+        resolver: ContentResolver,
+        collection: Uri,
+        date: Instant,
+        owned: MutableList<Uri>,
+    ) {
+        for (index in -NEIGHBORS_PER_SIDE..NEIGHBORS_PER_SIDE) {
+            if (index == 0) continue
+            val values =
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, "luma-neighbor-$index.jpg")
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                    val captured = date.plus(index.toLong(), java.time.temporal.ChronoUnit.DAYS)
+                    put(MediaStore.Images.Media.DATE_TAKEN, captured.toEpochMilli())
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            val neighbor = checkNotNull(resolver.insert(collection, values))
+            owned.add(neighbor)
+            publishRedJpeg(resolver, neighbor)
+            resolver.update(neighbor, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         }
     }
 
@@ -101,6 +131,14 @@ class LibraryResumeTest {
         waitForRed("Full-screen photo")
         verifyViewerGestures()
         val photo = compose.onNodeWithContentDescription("Full-screen photo")
+        photo.performTouchInput {
+            down(0, center)
+            down(1, center + Offset(width * FINGER_GAP, 0f))
+            up(1)
+            moveTo(0, Offset(center.x, height * SWIPE_END))
+            up(0)
+        }
+        photo.assertExists()
         photo.performTouchInput {
             down(center)
             moveTo(Offset(center.x, height * SWIPE_END))
@@ -195,6 +233,7 @@ class LibraryResumeTest {
     }
 
     private companion object {
+        const val NEIGHBORS_PER_SIDE = 36
         const val LANDMARK_OFFSET = 0.2f
         const val FINGER_GAP = 0.06f
         const val PAN_FRACTION = 0.12f
