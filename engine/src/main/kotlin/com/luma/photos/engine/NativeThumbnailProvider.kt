@@ -10,6 +10,7 @@ import android.util.Size
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
+import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ResourceLimits
 import com.luma.photos.core.ThumbnailProvider
@@ -78,11 +79,14 @@ class NativeThumbnailProvider(
         signal: CancellationSignal,
     ): Outcome<Bitmap> =
         try {
-            val uri =
-                ContentUris.withAppendedId(
-                    MediaStore.Files.getContentUri(request.ref.id.volume),
-                    request.ref.id.rowId,
-                )
+            val id = request.ref.id
+            val collection =
+                when (request.ref.incarnation?.kind) {
+                    MediaKind.IMAGE -> MediaStore.Images.Media.getContentUri(id.volume)
+                    MediaKind.VIDEO -> MediaStore.Video.Media.getContentUri(id.volume)
+                    null -> MediaStore.Files.getContentUri(id.volume)
+                }
+            val uri = ContentUris.withAppendedId(collection, id.rowId)
             Outcome.Ok(resolver.loadThumbnail(uri, Size(request.size.width, request.size.height), signal))
         } catch (_: SecurityException) {
             Outcome.Error(Failure.DENIED)

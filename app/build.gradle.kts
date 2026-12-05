@@ -107,12 +107,17 @@ kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":data"))
+    "baselineImplementation"(project(":data"))
     implementation(project(":engine"))
-    implementation(project(":feature"))
+    "baselineImplementation"(project(":feature"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
+    "baselineImplementation"(libs.paging.runtime)
+    "baselineImplementation"(platform(libs.compose.bom))
+    "baselineImplementation"(libs.compose.material3)
+    "baselineImplementation"(libs.lifecycle.runtime.compose)
+    "baselineImplementation"(libs.lifecycle.viewmodel.compose)
     implementation(libs.coroutines.android)
     "coilProbeImplementation"(libs.coil.core)
     aiProbes.keys.forEach { add("${it}Implementation", libs.onnx.android) }

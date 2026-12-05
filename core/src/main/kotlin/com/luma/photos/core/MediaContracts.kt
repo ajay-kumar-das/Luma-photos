@@ -15,7 +15,9 @@ data class Revision(val providerEpoch: String, val generation: Long?, val modifi
     }
 }
 
-data class MediaRef(val id: MediaId, val revision: Revision)
+data class MediaRef(val id: MediaId, val revision: Revision, val incarnation: MediaIncarnation? = null)
+
+data class MediaIncarnation(val kind: MediaKind, val added: Long)
 
 enum class MediaKind { IMAGE, VIDEO }
 

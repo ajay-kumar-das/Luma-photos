@@ -1,0 +1,23 @@
+<resources>
+    <string name="library_title">Library</string>
+    <string name="library_indexing">Checking your media library…</string>
+    <string name="library_permission">Allow photo and video access to browse your library.</string>
+    <string name="library_allow">Allow access</string>
+    <string name="library_manage">Manage photo and video access</string>
+    <string name="library_settings">Open app settings</string>
+    <string name="library_failed">The media library could not be loaded.</string>
+    <string name="library_retry">Retry</string>
+    <string name="library_loading">Loading media…</string>
+    <string name="library_empty">No accessible photos or videos.</string>
+    <string name="library_years">Years</string>
+    <string name="library_months">Months</string>
+    <string name="library_days">Days</string>
+    <string name="library_all">All Photos</string>
+    <string name="library_photo">Photo, %1$s</string>
+    <string name="library_video">Video, %1$s</string>
+    <string name="library_video_mark">Video</string>
+    <plurals name="library_group">
+        <item quantity="one">%1$s, %2$d item</item>
+        <item quantity="other">%1$s, %2$d items</item>
+    </plurals>
+</resources>
