@@ -13,6 +13,7 @@ import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
+import com.luma.photos.core.PhotoInfo
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -42,6 +43,11 @@ interface LibrarySession {
 
     val prefetchEnabled: StateFlow<Boolean>
     val access: StateFlow<LibraryAccess>
+
+    fun photoInfo(
+        ref: MediaRef,
+        scope: AccessScope,
+    ): Flow<Outcome<PhotoInfo>> = kotlinx.coroutines.flow.flowOf(Outcome.Error(Failure.UNSUPPORTED))
 
     fun viewingPhoto(active: Boolean) {}
 
@@ -108,6 +114,8 @@ class LibraryViewModel(
         session.viewingPhoto(ref != null)
         selected.value = ref
     }
+
+    internal val photoInfo = session::photoInfo
 
     internal val previews = LibraryPreviews(session)
 

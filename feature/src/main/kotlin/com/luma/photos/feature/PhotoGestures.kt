@@ -19,16 +19,21 @@ internal suspend fun PointerInputScope.photoGestures(
     current: () -> PhotoTransform,
     update: (PhotoTransform) -> Unit,
     dismiss: () -> Unit,
+    info: () -> Unit,
 ) {
     val threshold = maxOf(MIN_DISMISS_DP.dp.toPx(), size.height * DISMISS_FRACTION)
     awaitEachGesture {
         val down = awaitFirstDown()
-        val swipe = DismissSwipe(down.position, current().scale == 1f, viewConfiguration.touchSlop)
+        val downSwipe = DismissSwipe(down.position, current().scale == 1f, viewConfiguration.touchSlop)
+        val upSwipe = DismissSwipe(-down.position, current().scale == 1f, viewConfiguration.touchSlop)
         do {
             val event = awaitPointerEvent()
             if (event.changes.any { it.isConsumed } || event.changes.size > 2) break
             val first = event.changes.first()
-            if (event.changes.size > 1) swipe.disable()
+            if (event.changes.size > 1) {
+                downSwipe.disable()
+                upSwipe.disable()
+            }
             val pressed = event.changes.any { it.pressed }
             if (pressed) {
                 val focus = event.calculateCentroid(useCurrent = false)
@@ -36,7 +41,10 @@ internal suspend fun PointerInputScope.photoGestures(
                     update(frame.transform(current(), event.calculateZoom(), focus, event.calculatePan()))
                 }
             }
-            if (swipe.observe(first.position, threshold) && !pressed) dismiss()
+            val downReady = downSwipe.observe(first.position, threshold)
+            val upReady = upSwipe.observe(-first.position, threshold)
+            if (!pressed && downReady) dismiss()
+            if (!pressed && upReady) info()
             event.changes.forEach { it.consume() }
         } while (pressed)
     }

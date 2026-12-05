@@ -23,6 +23,7 @@ room { schemaDirectory("$projectDir/schemas") }
 dependencies {
     implementation(project(":core"))
     implementation(libs.coroutines.android)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.room.runtime)
     implementation(libs.paging.runtime)
     ksp(libs.room.compiler)

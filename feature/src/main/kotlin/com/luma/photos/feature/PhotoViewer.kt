@@ -20,15 +20,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
 import com.luma.photos.core.ImageUse
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
+import com.luma.photos.core.PhotoInfo
 import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
+import kotlinx.coroutines.flow.Flow
 
 private const val MAX_SIDE = 2048
 
@@ -37,6 +41,7 @@ internal fun photoViewer(
     ref: MediaRef,
     access: LibraryAccess,
     provider: ThumbnailProvider<Bitmap>,
+    info: (MediaRef, AccessScope) -> Flow<Outcome<PhotoInfo>>,
     close: () -> Unit,
 ) {
     BackHandler(onBack = close)
@@ -52,6 +57,7 @@ internal fun photoViewer(
         ) {
             val phase by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
             val scope = (access as? LibraryAccess.Available)?.scope?.takeIf { phase == Lifecycle.State.RESUMED }
+            var showInfo by remember(ref, scope) { mutableStateOf(false) }
             val target = size
             val result by key(ref, scope, target) {
                 produceState<Outcome<Bitmap>?>(null) {
@@ -60,23 +66,48 @@ internal fun photoViewer(
                     }
                 }
             }
-            when (val image = result) {
-                is Outcome.Ok -> key(ref, scope, image.value) { zoomablePhoto(image.value, close) }
-                is Outcome.Error -> {
-                    val missing = image.reason in unavailable
-                    val message = if (missing) R.string.viewer_unavailable else R.string.viewer_failed
-                    Text(stringResource(message))
-                }
-                null -> {
-                    val denied = access == LibraryAccess.Denied || access is LibraryAccess.Failed
-                    Text(stringResource(if (denied) R.string.viewer_unavailable else R.string.viewer_loading))
+            val visibility = if (showInfo) Modifier.clearAndSetSemantics {} else Modifier
+            Box(visibility.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when (val image = result) {
+                    is Outcome.Ok ->
+                        key(ref, scope, image.value) {
+                            zoomablePhoto(image.value, close, showInfo) { showInfo = true }
+                        }
+                    else -> viewerStatus(image as? Outcome.Error, access)
                 }
             }
-            Button(onClick = close, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
-                Text(stringResource(R.string.viewer_back))
+            if (scope != null && !showInfo) {
+                val position = Modifier.align(Alignment.TopEnd).safeDrawingPadding()
+                Button(onClick = { showInfo = true }, modifier = position) {
+                    Text(stringResource(R.string.photo_info))
+                }
+            }
+            if (!showInfo) {
+                Button(onClick = close, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
+                    Text(stringResource(R.string.viewer_back))
+                }
+            }
+            if (showInfo && scope != null) {
+                val source = remember(ref, scope) { info(ref, scope) }
+                infoSheet(source) { showInfo = false }
             }
         }
     }
+}
+
+@Composable
+private fun viewerStatus(
+    error: Outcome.Error?,
+    access: LibraryAccess,
+) {
+    val message =
+        when {
+            error?.reason in unavailable -> R.string.viewer_unavailable
+            error != null -> R.string.viewer_failed
+            access == LibraryAccess.Denied || access is LibraryAccess.Failed -> R.string.viewer_unavailable
+            else -> R.string.viewer_loading
+        }
+    Text(stringResource(message))
 }
 
 private val unavailable = setOf(Failure.DENIED, Failure.STALE, Failure.MISSING)
