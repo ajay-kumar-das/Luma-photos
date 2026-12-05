@@ -7,6 +7,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
@@ -15,6 +18,8 @@ import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.DecodeAdmission
+import com.luma.photos.core.Failure
+import com.luma.photos.core.ImageUse
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineLevel
@@ -84,6 +89,45 @@ class ThumbnailScrollTest {
         }
     }
 
+    @Test
+    fun backFromFailedPhotoRestoresScrolledRoomTileAndOffset() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, CatalogDatabase::class.java).build()
+        val session = GeneratedSession(TimelineRepository(database))
+        try {
+            database.openHelper.writableDatabase.execSQL(
+                """
+                WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<600)
+                INSERT INTO media(volume,rowId,kind,capturedMs,providerEpoch,generation,incarnation,
+                    modifiedSeconds,bytes,selection,hidden)
+                SELECT 'fixture',i,0,i*86400000,'v',1,1,1,100,NULL,0 FROM ids
+                """.trimIndent(),
+            )
+            val model = LibraryViewModel(session, SavedStateHandle())
+            compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, ZoneId.of("UTC")) } }
+            val photos = compose.onAllNodesWithContentDescription("Photo,", substring = true)
+            compose.waitUntil(TIMEOUT_MS) { photos.fetchSemanticsNodes().size > MIN_VISIBLE }
+            val grid = compose.onNode(hasScrollAction())
+            val height = photos[0].fetchSemanticsNode().boundsInRoot.height
+            grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, height * SCROLL_ROWS) }
+            compose.waitForIdle()
+            val tile = photos.fetchSemanticsNodes().first { it.boundsInRoot.height == height }
+            val label = tile.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single()
+            val before = tile.boundsInRoot
+            compose.onNodeWithContentDescription(label).performClick()
+            compose.onNodeWithText("Could not open this photo.").assertExists()
+            compose.onNodeWithText("Back to Library").performClick()
+            compose.waitUntil(TIMEOUT_MS) {
+                val restored = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().singleOrNull()
+                restored?.boundsInRoot == before
+            }
+        } finally {
+            compose.runOnIdle { session.access.value = LibraryAccess.Denied }
+            compose.waitForIdle()
+            database.close()
+        }
+    }
+
     private class GeneratedSession(
         private val repo: TimelineRepository,
     ) : LibrarySession {
@@ -117,6 +161,7 @@ class ThumbnailScrollTest {
             request: ThumbnailRequest,
             admission: DecodeAdmission,
         ): Outcome<Bitmap> {
+            if (request.use == ImageUse.VIEWER) return Outcome.Error(Failure.CORRUPT)
             highestRow = maxOf(highestRow, request.ref.id.rowId)
             if (request.ref.id.rowId == 1L) firstRequests++
             sides += request.size.width
@@ -137,6 +182,8 @@ class ThumbnailScrollTest {
     }
 
     private companion object {
+        const val MIN_VISIBLE = 4
+        const val SCROLL_ROWS = 8.5f
         const val TIMEOUT_MS = 30_000L
         const val SCROLL_STEPS = 24
         const val INITIAL_PAGE = 120
