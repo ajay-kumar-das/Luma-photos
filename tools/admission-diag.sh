@@ -4,10 +4,9 @@ adb install -r "$(find app-src/app/build/outputs/apk/androidTest/baseline/debug 
 runner=$(adb shell pm list instrumentation | sed -n 's/^instrumentation:\([^ ]*\).*target=com.luma.photos).*/\1/p' | tr -d '\r' | head -1)
 test -n "$runner"
 run_case() {
-  adb shell am instrument -w -e class "com.luma.photos.$1" "$runner" | tee "admission-$2.txt"
+  adb shell am instrument -w -e fixture "$2" -e class "com.luma.photos.$1" "$runner" | tee "admission-$2.txt"
 }
 run_case NativeAdmissionTest#fixedAdmissionSeries cold
-run_case LibraryResumeTest preceding-launcher
-run_case NativeAdmissionTest#fixedAdmissionSeries after-launcher
+run_case NativeAdmissionTest#fixedAdmissionSeries pending
 adb logcat -d -s AdmissionProbe:V | tee admission-trace.txt
-for f in admission-cold.txt admission-preceding-launcher.txt admission-after-launcher.txt; do grep -q 'OK (1 test)' "$f"; done
+for f in admission-cold.txt admission-pending.txt; do grep -q 'OK (1 test)' "$f"; done
