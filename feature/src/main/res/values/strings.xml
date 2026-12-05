@@ -20,4 +20,9 @@
         <item quantity="one">%1$s, %2$d item</item>
         <item quantity="other">%1$s, %2$d items</item>
     </plurals>
+    <string name="viewer_photo">Full-screen photo</string>
+    <string name="viewer_back">Back to Library</string>
+    <string name="viewer_loading">Opening photo…</string>
+    <string name="viewer_unavailable">This photo is no longer available.</string>
+    <string name="viewer_failed">Could not open this photo.</string>
 </resources>

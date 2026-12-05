@@ -11,6 +11,7 @@ import com.luma.photos.core.AccessKind
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
+import com.luma.photos.core.ImageUse
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ResourceLimits
@@ -55,7 +56,9 @@ class NativeThumbnailProvider(
     ): Outcome<Bitmap> =
         when {
             request.scope.kind == AccessKind.DENIED -> Outcome.Error(Failure.DENIED)
-            request.size.width.toLong() * request.size.height > MAX_THUMBNAIL_PIXELS ->
+            request.use == ImageUse.VIEWER && request.ref.incarnation?.kind != MediaKind.IMAGE ->
+                Outcome.Error(Failure.UNSUPPORTED)
+            request.use == ImageUse.TILE && request.size.width.toLong() * request.size.height > MAX_THUMBNAIL_PIXELS ->
                 Outcome.Error(Failure.UNSUPPORTED)
             else -> session.load(request) { loadBitmap(request, admission) }
         }
@@ -97,7 +100,11 @@ class NativeThumbnailProvider(
                     null -> MediaStore.Files.getContentUri(id.volume)
                 }
             val uri = ContentUris.withAppendedId(collection, id.rowId)
-            Outcome.Ok(resolver.loadThumbnail(uri, Size(request.size.width, request.size.height), signal))
+            if (request.use == ImageUse.VIEWER) {
+                decodeStill(resolver, uri, request.size, signal)
+            } else {
+                Outcome.Ok(resolver.loadThumbnail(uri, Size(request.size.width, request.size.height), signal))
+            }
         } catch (_: SecurityException) {
             Outcome.Error(Failure.DENIED)
         } catch (_: OperationCanceledException) {

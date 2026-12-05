@@ -2,6 +2,7 @@ package com.luma.photos.engine
 
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.Failure
+import com.luma.photos.core.ImageUse
 import com.luma.photos.core.MediaAccessPolicy
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
@@ -119,7 +120,7 @@ internal class ThumbnailSession<Image : Any>(
                 if (closed || request.scope != scope) {
                     Outcome.Error(Failure.STALE)
                 } else {
-                    cache.put(request, entry)
+                    if (request.use == ImageUse.TILE) cache.put(request, entry)
                     published = true
                     Outcome.Ok(image)
                 }

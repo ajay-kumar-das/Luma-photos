@@ -3,6 +3,7 @@ package com.luma.photos.feature
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,7 +50,6 @@ import androidx.paging.compose.itemKey
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
-import com.luma.photos.core.ThumbnailProvider
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineEntry
@@ -72,6 +72,11 @@ fun libraryScreen(
 ) {
     val access by viewModel.access.collectAsStateWithLifecycle()
     val level by viewModel.level.collectAsStateWithLifecycle()
+    val photo by viewModel.photo.collectAsStateWithLifecycle()
+    photo?.let { ref ->
+        photoViewer(ref, access, viewModel.previews) { viewModel.selectPhoto(null) }
+        return
+    }
     Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Text(
             stringResource(R.string.library_title),
@@ -153,7 +158,7 @@ private fun timelineGrid(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel.previews) }
+                    items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel) }
                 }
                 if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
                     item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
@@ -190,7 +195,7 @@ private fun timelineTile(
     scope: AccessScope,
     level: TimelineLevel,
     zone: ZoneId,
-    previews: ThumbnailProvider<Bitmap>,
+    viewModel: LibraryViewModel,
 ) {
     val item = entry.media.summary
     var side by remember { mutableIntStateOf(0) }
@@ -198,7 +203,7 @@ private fun timelineTile(
         produceState<Bitmap?>(null) {
             if (side == 0) return@produceState
             val request = ThumbnailRequest(item.ref, ThumbnailSize(side, side), scope)
-            val result = previews.load(request)
+            val result = viewModel.previews.load(request)
             value = (result as? Outcome.Ok)?.value
         }
     }
@@ -209,7 +214,13 @@ private fun timelineTile(
             item.kind == MediaKind.VIDEO -> stringResource(R.string.library_video, caption)
             else -> stringResource(R.string.library_photo, caption)
         }
-    Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {
+    val open =
+        if (entry.range == null && item.kind == MediaKind.IMAGE) {
+            Modifier.clickable { viewModel.selectPhoto(item.ref) }
+        } else {
+            Modifier
+        }
+    Column(open.semantics(mergeDescendants = true) { contentDescription = description }) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
                 .onSizeChanged { side = previewSide(it.width) }

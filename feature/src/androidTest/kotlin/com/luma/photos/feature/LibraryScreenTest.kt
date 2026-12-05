@@ -59,6 +59,35 @@ class LibraryScreenTest {
     private val session = TestSession()
 
     @Test
+    fun viewerRevocationCancelsThePendingReadAndDropsTheImage() {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancelled = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gated =
+            object : LibrarySession by session {
+                override suspend fun load(
+                    request: ThumbnailRequest,
+                    admission: DecodeAdmission,
+                ): Outcome<android.graphics.Bitmap> {
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
+                    }
+                }
+            }
+        val model = LibraryViewModel(gated, SavedStateHandle())
+        session.access.value = available(1, AccessKind.FULL)
+        model.selectPhoto(session.item.summary.ref)
+        compose.setContent { libraryScreen(model, {}, {}, zone) }
+        compose.waitUntil { started.isCompleted }
+        compose.runOnIdle { session.access.value = LibraryAccess.Denied }
+        compose.waitUntil { cancelled.isCompleted }
+        compose.onNodeWithText("This photo is no longer available.").assertExists()
+        compose.onNodeWithContentDescription("Full-screen photo").assertDoesNotExist()
+    }
+
+    @Test
     fun visibleRequestRecoversWhenItsSpeculativePredecessorIsCancelled() =
         runBlocking {
             var admitted = 0

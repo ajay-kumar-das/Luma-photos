@@ -11,6 +11,7 @@ import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.MediaId
 import com.luma.photos.core.MediaKind
+import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
@@ -39,6 +40,8 @@ interface LibrarySession {
 
     val prefetchEnabled: StateFlow<Boolean>
     val access: StateFlow<LibraryAccess>
+
+    fun viewingPhoto(active: Boolean) {}
 
     suspend fun whileVisible()
 
@@ -95,6 +98,14 @@ class LibraryViewModel(
         level: TimelineLevel,
         zone: ZoneId,
     ) = session.timeline(state, level, zone) { anchor }
+
+    private val selected = MutableStateFlow<MediaRef?>(null)
+    internal val photo: StateFlow<MediaRef?> = selected
+
+    internal fun selectPhoto(ref: MediaRef?) {
+        session.viewingPhoto(ref != null)
+        selected.value = ref
+    }
 
     internal val previews = LibraryPreviews(session)
 

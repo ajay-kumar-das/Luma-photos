@@ -68,6 +68,12 @@ internal class ForegroundLibrarySession(
             }
         }
 
+    private var viewingPhoto = false
+
+    override fun viewingPhoto(active: Boolean) {
+        synchronized(stateLock) { viewingPhoto = active }
+    }
+
     override suspend fun whileVisible() {
         val changes = Channel<Unit>(Channel.CONFLATED)
         synchronized(stateLock) { events = changes }
@@ -116,7 +122,7 @@ internal class ForegroundLibrarySession(
                     val grants = dependencies.access.current()
                     synchronized(stateLock) {
                         if (events === changes) {
-                            presentation.observeChange(change, grants)
+                            if (viewingPhoto) presentation.hide() else presentation.observeChange(change, grants)
                             eventRevision++
                             changes.trySend(Unit)
                         }

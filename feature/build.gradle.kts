@@ -18,6 +18,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation(libs.activity.compose)
     implementation(project(":core"))
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))
