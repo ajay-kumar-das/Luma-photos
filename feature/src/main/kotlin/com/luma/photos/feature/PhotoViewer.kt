@@ -2,7 +2,6 @@ package com.luma.photos.feature
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -19,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
@@ -64,13 +61,7 @@ internal fun photoViewer(
                 }
             }
             when (val image = result) {
-                is Outcome.Ok ->
-                    Image(
-                        image.value.asImageBitmap(),
-                        stringResource(R.string.viewer_photo),
-                        Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit,
-                    )
+                is Outcome.Ok -> key(ref, scope, image.value) { zoomablePhoto(image.value, close) }
                 is Outcome.Error -> {
                     val missing = image.reason in unavailable
                     val message = if (missing) R.string.viewer_unavailable else R.string.viewer_failed

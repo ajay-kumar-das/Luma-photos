@@ -1,15 +1,22 @@
 package com.luma.photos.feature
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.SavedStateHandle
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
@@ -57,6 +64,52 @@ class LibraryScreenTest {
 
     private val zone = ZoneId.of("UTC")
     private val session = TestSession()
+
+    @Test
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    fun zoomAndPanReuseOneReadUntilTheAccessScopeChanges() {
+        var reads = 0
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val counted =
+            object : LibrarySession by session {
+                override suspend fun load(
+                    request: ThumbnailRequest,
+                    admission: DecodeAdmission,
+                ): Outcome<android.graphics.Bitmap> {
+                    reads++
+                    return Outcome.Ok(bitmap)
+                }
+            }
+        val model = LibraryViewModel(counted, SavedStateHandle())
+        session.access.value = available(1, AccessKind.FULL)
+        model.selectPhoto(session.item.summary.ref)
+        lateinit var inputMode: androidx.compose.ui.input.InputModeManager
+        compose.setContent {
+            inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+            libraryScreen(model, {}, {}, zone)
+        }
+        compose.runOnIdle { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+        val zoom = compose.onNodeWithText("Zoom in")
+        zoom.performSemanticsAction(SemanticsActions.RequestFocus)
+        zoom.performKeyInput { pressKey(Key.Enter) }
+        val photo = compose.onNodeWithContentDescription("Full-screen photo")
+        photo.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "200% zoom"))
+        photo.performTouchInput {
+            down(center)
+            moveTo(topCenter)
+            up()
+        }
+        compose.onNodeWithText("Reset zoom").performClick()
+        zoom.performClick()
+        compose.runOnIdle {
+            assertEquals(1, reads)
+            session.access.value = LibraryAccess.Denied
+        }
+        photo.assertDoesNotExist()
+        compose.runOnIdle { session.access.value = available(2, AccessKind.FULL) }
+        compose.onNodeWithText("Reset zoom").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(2, reads) }
+    }
 
     @Test
     fun viewerRevocationCancelsThePendingReadAndDropsTheImage() {

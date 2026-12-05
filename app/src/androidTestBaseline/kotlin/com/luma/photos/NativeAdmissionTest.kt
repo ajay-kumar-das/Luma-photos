@@ -54,8 +54,8 @@ class NativeAdmissionTest {
                 }
             val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.getContentUri(volume), values))
             try {
+                // Keep the owned fixture pending so publication cannot race the thumbnail descriptor open.
                 publishRedJpeg(resolver, uri)
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 val policy = HeldWorkerPolicy()
                 val id = MediaId(volume, ContentUris.parseId(uri))
                 val ref = MediaRef(id, Revision("test", 1, 0, 1), MediaIncarnation(MediaKind.IMAGE, 1))
@@ -84,8 +84,11 @@ class NativeAdmissionTest {
                         assertFalse(visible.isCompleted)
                         assertEquals(1, policy.calls.get())
                         policy.release.countDown()
-                        assertTrue(withTimeout(DECODE_TIMEOUT_MS) { visible.await() } is Outcome.Ok)
-                        assertEquals(2, policy.calls.get())
+                        val result = withTimeout(DECODE_TIMEOUT_MS) { visible.await() }
+                        val entries = policy.calls.get()
+                        val diagnostic = "Visible result=$result, native worker entries=$entries"
+                        assertTrue(diagnostic, result is Outcome.Ok)
+                        assertEquals(diagnostic, 2, entries)
                     } finally {
                         policy.release.countDown()
                     }
