@@ -20,6 +20,8 @@ import com.luma.photos.core.TimelinePosition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 
 sealed interface LibraryAccess {
@@ -109,7 +111,10 @@ class LibraryViewModel(
 
     internal val previews = LibraryPreviews(session)
 
-    suspend fun whileVisible() = session.whileVisible()
+    // Two Activity instances can share this ViewModel during recreation. Finish teardown before reopening.
+    private val foreground = Mutex()
+
+    suspend fun whileVisible() = foreground.withLock { session.whileVisible() }
 
     fun retry() = session.refresh(hide = false)
 

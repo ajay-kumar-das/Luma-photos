@@ -14,7 +14,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -100,11 +102,16 @@ class LibraryResumeTest {
     }
 
     private fun waitForRed(label: String) {
-        compose.waitUntil(LOAD_TIMEOUT_MS) {
-            if (compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()) return@waitUntil false
-            val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
-            val center = pixels[pixels.width / 2, pixels.height / 2]
-            center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
+        try {
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                val nodes = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes()
+                if (nodes.isEmpty()) return@waitUntil false
+                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+                val center = pixels[pixels.width / 2, pixels.height / 2]
+                center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Expected generated JPEG in $label. " + compose.onRoot().printToString(), timeout)
         }
     }
 
