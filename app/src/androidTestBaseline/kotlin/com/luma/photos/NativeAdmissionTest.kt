@@ -34,6 +34,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+private const val VISIBLE_SIDE = 64
+private const val PREFETCH_SIDE = 32
+private const val RESPONSE_TIMEOUT_MS = 5000L
+private const val DECODE_TIMEOUT_MS = 10000L
+private const val WORKER_TIMEOUT_SECONDS = 30L
+
 class NativeAdmissionTest {
     @Test
     fun cancelledWorkerUnderReducedCapacitySkipsPrefetchAndRecoversVisibleDecode() =
@@ -51,26 +57,34 @@ class NativeAdmissionTest {
                 publishRedJpeg(resolver, uri)
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 val policy = HeldWorkerPolicy()
-                val ref =
-                    MediaRef(MediaId(volume, ContentUris.parseId(uri)), Revision("test", 1, 0, 1), MediaIncarnation(MediaKind.IMAGE, 1))
-                val request = ThumbnailRequest(ref, ThumbnailSize(64, 64), policy.scope())
+                val id = MediaId(volume, ContentUris.parseId(uri))
+                val ref = MediaRef(id, Revision("test", 1, 0, 1), MediaIncarnation(MediaKind.IMAGE, 1))
+                val request = ThumbnailRequest(ref, ThumbnailSize(VISIBLE_SIDE, VISIBLE_SIDE), policy.scope())
                 NativeThumbnailProvider(resolver, policy, request.scope, ResourceLimits(0, 2, false)).use { provider ->
                     try {
-                        val held = async(start = CoroutineStart.UNDISPATCHED) { provider.load(request, DecodeAdmission.WAIT_FOR_SLOT) }
-                        val signal = withTimeout(5000) { policy.started.await() }
+                        val held =
+                            async(start = CoroutineStart.UNDISPATCHED) {
+                                provider.load(request, DecodeAdmission.WAIT_FOR_SLOT)
+                            }
+                        val signal = withTimeout(RESPONSE_TIMEOUT_MS) { policy.started.await() }
                         provider.updateLimits(ResourceLimits(0, 1, false))
                         held.cancelAndJoin()
                         assertTrue(signal.isCanceled)
-                        val visible = async(start = CoroutineStart.UNDISPATCHED) { provider.load(request, DecodeAdmission.WAIT_FOR_SLOT) }
-                        val speculative = request.copy(size = ThumbnailSize(32, 32))
+                        val visible =
+                            async(start = CoroutineStart.UNDISPATCHED) {
+                                provider.load(request, DecodeAdmission.WAIT_FOR_SLOT)
+                            }
+                        val speculative = request.copy(size = ThumbnailSize(PREFETCH_SIDE, PREFETCH_SIDE))
                         assertEquals(
                             Outcome.Error(Failure.RETRYABLE),
-                            withTimeout(5000) { provider.load(speculative, DecodeAdmission.IF_AVAILABLE) },
+                            withTimeout(RESPONSE_TIMEOUT_MS) {
+                                provider.load(speculative, DecodeAdmission.IF_AVAILABLE)
+                            },
                         )
                         assertFalse(visible.isCompleted)
                         assertEquals(1, policy.calls.get())
                         policy.release.countDown()
-                        assertTrue(withTimeout(10000) { visible.await() } is Outcome.Ok)
+                        assertTrue(withTimeout(DECODE_TIMEOUT_MS) { visible.await() } is Outcome.Ok)
                         assertEquals(2, policy.calls.get())
                     } finally {
                         policy.release.countDown()
@@ -101,7 +115,7 @@ class NativeAdmissionTest {
         ): Outcome<Unit> {
             if (calls.incrementAndGet() == 1) {
                 started.complete(signal)
-                check(release.await(30, TimeUnit.SECONDS))
+                check(release.await(WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS))
                 return Outcome.Error(Failure.RETRYABLE)
             }
             return Outcome.Ok(Unit)

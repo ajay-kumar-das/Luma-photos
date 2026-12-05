@@ -62,13 +62,14 @@ class LibraryScreenTest {
     fun visibleRequestRecoversWhenItsSpeculativePredecessorIsCancelled() =
         runBlocking {
             var admitted = 0
+            val modes = listOf(DecodeAdmission.IF_AVAILABLE, DecodeAdmission.WAIT_FOR_SLOT)
             val gated =
                 object : LibrarySession by session {
                     override suspend fun load(
                         request: ThumbnailRequest,
                         admission: DecodeAdmission,
                     ): Outcome<android.graphics.Bitmap> {
-                        assertEquals(if (admitted == 0) DecodeAdmission.IF_AVAILABLE else DecodeAdmission.WAIT_FOR_SLOT, admission)
+                        assertEquals(modes[admitted], admission)
                         admitted++
                         if (admitted == 1) awaitCancellation()
                         return Outcome.Error(Failure.MISSING)
