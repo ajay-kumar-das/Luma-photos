@@ -8,14 +8,19 @@ import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,11 +99,68 @@ class LibraryResumeTest {
         val before = tile.fetchSemanticsNode().boundsInRoot
         tile.performClick()
         waitForRed("Full-screen photo")
+        verifyViewerGestures()
+        val photo = compose.onNodeWithContentDescription("Full-screen photo")
+        photo.performTouchInput {
+            down(center)
+            moveTo(Offset(center.x, height * SWIPE_END))
+            cancel()
+        }
+        photo.assertExists()
+        photo.performTouchInput {
+            down(center)
+            moveTo(Offset(center.x, height * SWIPE_END))
+            up()
+        }
+        waitForRed(label)
+        assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
+        tile.performClick()
+        waitForRed("Full-screen photo")
+        compose.onNodeWithText("Zoom in").performClick()
         scenario.recreate()
         waitForRed("Full-screen photo")
+        compose.onNodeWithText("Reset zoom").assertIsNotEnabled()
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         waitForRed(label)
         assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
+    }
+
+    private fun verifyViewerGestures() {
+        val photo = compose.onNodeWithContentDescription("Full-screen photo")
+        val bounds = photo.fetchSemanticsNode().boundsInRoot
+        val side = minOf(bounds.width, bounds.height)
+        val landmark = Offset(bounds.width / 2 + side * LANDMARK_OFFSET, bounds.height / 2)
+
+        fun greenAt(point: Offset): Boolean {
+            val pixels = photo.captureToImage().toPixelMap()
+            val pixel = pixels[point.x.toInt(), point.y.toInt()]
+            return pixel.green > COLOR_HIGH && pixel.red < COLOR_LOW
+        }
+        assertTrue(greenAt(landmark))
+        photo.performTouchInput {
+            val gap = Offset(side * FINGER_GAP, 0f)
+            down(0, landmark - gap)
+            down(1, landmark + gap)
+            updatePointerTo(0, landmark - gap * 2f)
+            updatePointerTo(1, landmark + gap * 2f)
+            move()
+            up(1)
+            up(0)
+        }
+        compose.onNodeWithText("Reset zoom").assertIsEnabled()
+        assertTrue(greenAt(landmark))
+        val shift = Offset(side * PAN_FRACTION, 0f)
+        photo.performTouchInput {
+            down(center)
+            moveTo(center + shift)
+            up()
+        }
+        assertTrue(greenAt(landmark + shift))
+        compose.onNodeWithText("Reset zoom").performClick()
+        assertTrue(greenAt(landmark))
+        compose.onNodeWithText("Zoom in").performClick()
+        compose.onNodeWithText("Zoom out").performClick()
+        compose.onNodeWithText("Reset zoom").assertIsNotEnabled()
     }
 
     private fun waitForRed(label: String) {
@@ -133,6 +195,10 @@ class LibraryResumeTest {
     }
 
     private companion object {
+        const val LANDMARK_OFFSET = 0.2f
+        const val FINGER_GAP = 0.06f
+        const val PAN_FRACTION = 0.12f
+        const val SWIPE_END = 0.85f
         const val LOAD_TIMEOUT_MS = 30_000L
         const val COLOR_HIGH = 0.8f
         const val COLOR_LOW = 0.2f

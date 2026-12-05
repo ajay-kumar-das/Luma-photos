@@ -25,4 +25,8 @@
     <string name="viewer_loading">Opening photo…</string>
     <string name="viewer_unavailable">This photo is no longer available.</string>
     <string name="viewer_failed">Could not open this photo.</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_reset">Reset zoom</string>
+    <string name="viewer_zoom_level">%1$d%% zoom</string>
 </resources>
