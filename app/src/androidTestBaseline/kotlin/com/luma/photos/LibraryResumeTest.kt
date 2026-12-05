@@ -14,8 +14,12 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -61,15 +65,18 @@ class LibraryResumeTest {
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.waitUntil(LOAD_TIMEOUT_MS) {
-                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
-                val center = pixels[pixels.width / 2, pixels.height / 2]
-                center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
-            }
-            scenario.moveToState(Lifecycle.State.CREATED)
+            waitForRed(label)
+            viewerRoundTrip(label)
+            compose.onNodeWithContentDescription(label).performClick()
+            waitForRed("Full-screen photo")
             removed = resolver.delete(uri, null, null) == 1
             assertTrue(removed)
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                compose.onAllNodesWithText("This photo is no longer available.").fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
             scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 val empty = compose.onAllNodesWithText("No accessible photos or videos.").fetchSemanticsNodes()
                 val photos = compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes()
@@ -78,6 +85,33 @@ class LibraryResumeTest {
             }
         } finally {
             if (!removed) resolver.delete(uri, null, null)
+        }
+    }
+
+    private fun viewerRoundTrip(label: String) {
+        val scenario = compose.activityRule.scenario
+        val tile = compose.onNodeWithContentDescription(label)
+        val before = tile.fetchSemanticsNode().boundsInRoot
+        tile.performClick()
+        waitForRed("Full-screen photo")
+        scenario.recreate()
+        waitForRed("Full-screen photo")
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitForRed(label)
+        assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
+    }
+
+    private fun waitForRed(label: String) {
+        try {
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                val nodes = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes()
+                if (nodes.isEmpty()) return@waitUntil false
+                val pixels = compose.onNodeWithContentDescription(label).captureToImage().toPixelMap()
+                val center = pixels[pixels.width / 2, pixels.height / 2]
+                center.red > COLOR_HIGH && center.green < COLOR_LOW && center.blue < COLOR_LOW
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Expected generated JPEG in $label. " + compose.onRoot().printToString(), timeout)
         }
     }
 
