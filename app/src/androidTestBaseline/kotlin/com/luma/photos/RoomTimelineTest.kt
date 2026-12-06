@@ -63,12 +63,12 @@ import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-class RoomTimelineTest {
+abstract class RoomTimelineFixture {
     @get:Rule
     val compose = createComposeRule()
-    private lateinit var database: CatalogDatabase
-    internal lateinit var session: RoomSession
-    private val zone = ZoneId.of("UTC")
+    protected lateinit var database: CatalogDatabase
+    internal lateinit var session: RoomTimelineTest.RoomSession
+    protected val zone = ZoneId.of("UTC")
     internal val activeZone = androidx.compose.runtime.mutableStateOf(zone)
 
     @Before
@@ -88,7 +88,7 @@ class RoomTimelineTest {
             """.trimIndent(),
             arrayOf(start),
         )
-        session = RoomSession(TimelineRepository(database))
+        session = RoomTimelineTest.RoomSession(TimelineRepository(database))
     }
 
     @After
@@ -98,7 +98,9 @@ class RoomTimelineTest {
         session.fixture?.close()
         database.close()
     }
+}
 
+class RoomTimelineTest : RoomTimelineFixture() {
     @Test
     fun delayedGroupedRefreshPreservesNonRepresentativeFocalIdentity() {
         val focal = startAndPinch()
@@ -146,11 +148,6 @@ class RoomTimelineTest {
         compose.visibleTile(chosen)
         compose.onNodeWithContentDescription("Mar 15, 2024, 2 items").assertDoesNotExist()
         assertEquals(afterInput, session.restartAnchor.get())
-    }
-
-    @Test
-    fun compactDateControlsRemainOperable() {
-        checkCompactDates(compose, session, zone)
     }
 
     @Test

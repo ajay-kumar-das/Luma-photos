@@ -20,14 +20,23 @@ import com.luma.photos.feature.LibraryViewModel
 import com.luma.photos.feature.libraryScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Test
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
+private const val MIDPOINT = 0.5f
 private const val WIDTH = 320
 private const val HEIGHT = 480
 private const val FONT_SCALE = 1.8f
 
-internal fun checkCompactDates(
+class CompactDateTest : RoomTimelineFixture() {
+    @Test
+    fun compactDateControlsRemainOperable() {
+        checkCompactDates(compose, session, zone)
+    }
+}
+
+private fun checkCompactDates(
     compose: ComposeContentTestRule,
     session: RoomTimelineTest.RoomSession,
     zone: ZoneId,
@@ -35,8 +44,10 @@ internal fun checkCompactDates(
     val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
-            .bufferedReader().use { it.readText() }
+        ParcelFileDescriptor
+            .AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader()
+            .use { it.readText() }
 
     val previous = shell("wm size").substringAfter("Override size:", "reset").trim()
     val context = instrumentation.targetContext
@@ -60,7 +71,8 @@ private fun ComposeContentTestRule.checkDateActions() {
     fun tap(label: String) = onNodeWithText(label).assertIsDisplayed().performTouchInput { click() }
     tap("Jump to date")
     val slider = onNodeWithContentDescription("Timeline date")
-    slider.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+    slider.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.SetProgress) { it(MIDPOINT) }
+
     fun selected() = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
     val initial = selected()
     onNodeWithText("Previous day").performScrollTo()
@@ -72,7 +84,7 @@ private fun ComposeContentTestRule.checkDateActions() {
     tap("Cancel")
     slider.assertDoesNotExist()
     tap("Jump to date")
-    androidx.test.espresso.Espresso.pressBack()
+    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
     slider.assertDoesNotExist()
     tap("Jump to date")
     tap("Go to date")
