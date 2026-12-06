@@ -427,6 +427,6 @@ private fun ComposeContentTestRule.nativeCounts(
     session: RoomTimelineTest.RoomSession,
     native: TimelineJpeg,
 ): Triple<Int, Int, Int> {
-    waitUntil(LOAD_TIMEOUT_MS) { native.successes.get() == session.reads.get() && native.successes.get() > 0 }
+    waitUntil(LOAD_TIMEOUT_MS) { native.completed.get() == session.reads.get() && native.successes.get() > 0 }
     return Triple(session.reads.get(), native.entries.get(), session.pagers.get())
 }

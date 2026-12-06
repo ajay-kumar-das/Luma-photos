@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class TimelineJpeg : AutoCloseable {
     val entries = AtomicInteger()
     val successes = AtomicInteger()
+    val completed = AtomicInteger()
     private val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
     private val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
     private val scope = AccessScope(1, AccessKind.FULL)
@@ -78,7 +79,18 @@ internal class TimelineJpeg : AutoCloseable {
     suspend fun load(
         request: ThumbnailRequest,
         admission: DecodeAdmission,
-    ) = provider.load(request.copy(ref = ref), admission).also { if (it is Outcome.Ok) successes.incrementAndGet() }
+    ): Outcome<android.graphics.Bitmap> {
+        try {
+            val result = provider.load(request.copy(ref = ref), admission)
+            when (result) {
+                is Outcome.Ok -> successes.incrementAndGet()
+                is Outcome.Error -> check(result.reason == Failure.RETRYABLE) { "Unexpected generated JPEG result: $result" }
+            }
+            return result
+        } finally {
+            completed.incrementAndGet()
+        }
+    }
 
     override fun close() {
         try {
