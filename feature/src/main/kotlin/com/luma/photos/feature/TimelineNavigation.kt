@@ -36,7 +36,12 @@ internal class TimelineNavigation(
     val access: LibraryAccess.Available,
     val zone: java.time.ZoneId,
 ) {
-    var stop by mutableIntStateOf(if (model.level.value == TimelineLevel.ALL_PHOTOS) model.photoStop else initialStop(model.level.value))
+    private val restored =
+        when (val level = model.level.value) {
+            TimelineLevel.ALL_PHOTOS -> model.photoStop
+            else -> initialStop(level)
+        }
+    var stop by mutableIntStateOf(restored)
         private set
     var ticket by mutableIntStateOf(0)
         private set

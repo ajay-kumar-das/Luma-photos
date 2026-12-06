@@ -87,6 +87,7 @@ class RoomTimelineTest {
     fun closeCatalog() {
         compose.runOnIdle { session.access.value = LibraryAccess.Denied }
         compose.waitForIdle()
+        session.fixture?.close()
         database.close()
     }
 
@@ -161,6 +162,8 @@ class RoomTimelineTest {
 
     @Test
     fun maintainedPinchCrossesMultipleStopsAndReversesBeforeLift() {
+        val native = TimelineJpeg()
+        session.fixture = native
         session.release.complete(Unit)
         val model = LibraryViewModel(session, SavedStateHandle())
         model.setLevel(TimelineLevel.YEARS)
@@ -169,6 +172,10 @@ class RoomTimelineTest {
         val surface = compose.onNodeWithTag("timeline-surface")
         val origin = tile.center - surface.fetchSemanticsNode().boundsInRoot.topLeft
         val gap = Offset(tile.width / INITIAL_GAP_DIVISOR, 0f)
+        compose.waitUntil(LOAD_TIMEOUT_MS) {
+            native.successes.get() == session.reads.get() && native.successes.get() > 0
+        }
+        val initialWorkers = native.entries.get()
         val initialReads = session.reads.get()
         val initialPagers = session.pagers.get()
         surface.performTouchInput {
@@ -183,6 +190,7 @@ class RoomTimelineTest {
         }
         compose.waitForIdle()
         assertEquals(initialReads, session.reads.get())
+        assertEquals(initialWorkers, native.entries.get())
         assertEquals(initialPagers, session.pagers.get())
         surface.performTouchInput {
             updatePointerTo(0, origin - gap * FULL_SPREAD)
@@ -285,6 +293,7 @@ class RoomTimelineTest {
         val release = CompletableDeferred<Unit>()
         val pagers = AtomicInteger()
         val reads = AtomicInteger()
+        var fixture: TimelineJpeg? = null
         val requested = AtomicReference<TimelinePosition?>()
 
         @Volatile
@@ -316,7 +325,7 @@ class RoomTimelineTest {
             admission: DecodeAdmission,
         ): Outcome<android.graphics.Bitmap> {
             reads.incrementAndGet()
-            return Outcome.Error(Failure.MISSING)
+            return fixture?.load(request, admission) ?: Outcome.Error(Failure.MISSING)
         }
     }
 

@@ -10,7 +10,6 @@ import androidx.paging.compose.LazyPagingItems
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -25,7 +24,10 @@ internal data class TimelinePage(
     val zone: ZoneId,
     val scope: AccessScope,
 ) {
-    fun hit(point: Offset, saved: com.luma.photos.core.TimelinePosition?): TimelineTarget? {
+    fun hit(
+        point: Offset,
+        saved: com.luma.photos.core.TimelinePosition?,
+    ): TimelineTarget? {
         val tile =
             grid.layoutInfo.visibleItemsInfo.minByOrNull {
                 val x = it.offset.x.toFloat()
@@ -36,7 +38,8 @@ internal data class TimelinePage(
             } ?: return null
         // Permit the small inter-tile gutter, but never target a distant tile from empty space.
         val bottom = grid.layoutInfo.visibleItemsInfo.maxOf { it.offset.y + it.size.height }
-        return items.itemSnapshotList.getOrNull(tile.index)?.takeIf { it.stableKey == tile.key && point.y <= bottom }?.let { entry ->
+        val entryAtIndex = items.itemSnapshotList.getOrNull(tile.index)
+        return entryAtIndex?.takeIf { it.stableKey == tile.key && point.y <= bottom }?.let { entry ->
             val position = saved?.takeIf { TimelineTarget(it, 0).matches(entry) } ?: entry.media.position
             val fraction = ((point.y - tile.offset.y) / tile.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
             TimelineTarget(position, point.y.roundToInt(), fraction)
@@ -66,26 +69,7 @@ internal fun rememberViewport(
         val restoration =
             launch {
                 if (target != null) {
-                    snapshotFlow {
-                        val snapshot = page.items.itemSnapshotList
-                        val index = snapshot.indexOfFirst { it?.let(target::matches) == true }
-                        index to snapshot.getOrNull(index)
-                    }.first { (index, _) -> index >= 0 }.let { (index, expected) ->
-                        if (index >= 0 && nav.current(ticket)) {
-                            page.grid.scrollToItem(index, -target.y)
-                            val entry = page.items.itemSnapshotList.getOrNull(index)
-                            val tile =
-                                page.grid.layoutInfo.visibleItemsInfo
-                                    .firstOrNull { it.index == index }
-                            if (tile != null && tile.key == expected?.stableKey && nav.current(ticket)) {
-                                page.grid.scrollToItem(index, (target.tileFraction * tile.size.height).roundToInt() - target.y)
-                            }
-                            val rendered = entry?.takeIf { it == expected && tile?.key == it.stableKey }
-                            if (rendered != null && nav.current(ticket)) {
-                                model.rememberViewport(rendered, 0f)
-                            }
-                        }
-                    }
+                    page.place(target, { nav.current(ticket) })?.let { model.rememberViewport(it, 0f) }
                 } else {
                     val tile =
                         snapshotFlow {
@@ -97,17 +81,50 @@ internal fun rememberViewport(
                     }
                 }
             }
-        val interrupt = launch {
-            page.grid.interactionSource.interactions.filterIsInstance<DragInteraction.Start>().first()
-            restoration.cancel()
-        }
+        val interrupt =
+            launch {
+                page.grid.interactionSource.interactions
+                    .filterIsInstance<DragInteraction.Start>()
+                    .first()
+                restoration.cancel()
+            }
         restoration.join()
         interrupt.cancel()
         if (!nav.current(ticket)) return@LaunchedEffect
         nav.releaseTarget()
-        val placed = if (target == null) null else page.top()
+        var placed = if (target == null) null else page.top()
         snapshotFlow(page::top).filterNotNull().collect { (entry, offset) ->
-            if (nav.current(ticket) && (entry to offset) != placed) model.rememberViewport(entry, offset)
+            if (nav.current(ticket) && (entry to offset) != placed) {
+                placed = null
+                model.rememberViewport(entry, offset)
+            }
         }
     }
+}
+
+private suspend fun TimelinePage.place(
+    target: TimelineTarget,
+    current: () -> Boolean,
+): TimelineEntry? {
+    val match =
+        snapshotFlow {
+            val snapshot = items.itemSnapshotList
+            val index = snapshot.indexOfFirst { it?.let(target::matches) == true }
+            index to snapshot.getOrNull(index)
+        }.first { (index, _) ->
+            index >= 0 ||
+                items.loadState.refresh is androidx.paging.LoadState.Error ||
+                items.loadState.append.endOfPaginationReached &&
+                items.itemCount == 0
+        }
+    val (index, expected) = match
+    if (index < 0 || !current()) return null
+    grid.scrollToItem(index, -target.y)
+    val tile = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == expected?.stableKey }
+    if (tile != null && current()) {
+        val offset = (target.tileFraction * tile.size.height).roundToInt() - target.y
+        grid.scrollToItem(index, offset)
+    }
+    val rendered = grid.layoutInfo.visibleItemsInfo.any { it.index == index && it.key == expected?.stableKey }
+    return items.itemSnapshotList.getOrNull(index)?.takeIf { current() && rendered && it == expected }
 }

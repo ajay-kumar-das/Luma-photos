@@ -19,44 +19,65 @@ internal fun Modifier.timelinePinch(
     pointerInput(navigation) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var firstSpan = 0f
-            val initialStop = navigation.stop
-            var tracking = false
-            var anchor: TimelineTarget? = null
-            var owned = false
-            var ended = false
+            val gesture = PinchSequence(navigation, resolve, preview)
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val pressed = event.changes.filter { it.pressed }
-                    if (pressed.size > 2 || tracking && pressed.size < 2) ended = true
-                    if (!owned && event.changes.any { it.isConsumed }) ended = true
-                    if (!ended && pressed.size == 2) {
-                        val a = pressed.first().position
-                        val b = pressed.last().position
-                        val focus = (a + b) / 2f
-                        val span = (a - b).getDistance()
-                        if (!tracking) {
-                            tracking = true
-                            firstSpan = span
-                            anchor = resolve(focus)
-                        }
-                        if (abs(span - firstSpan) > viewConfiguration.touchSlop) owned = anchor != null
-                        if (owned && firstSpan > 0f && anchor != null) {
-                            val ratio = span / firstSpan
-                            preview(focus, navigation.advance(ratio, initialStop, anchor.copy(y = focus.y.toInt())))
-                        }
-                    }
-                    if (owned) event.changes.forEach { it.consume() } else {
+                    gesture.update(event, viewConfiguration.touchSlop)
+                    if (gesture.owned) {
+                        event.changes.forEach { it.consume() }
+                    } else {
                         val final = awaitPointerEvent(PointerEventPass.Final)
-                        if (final.changes.any { it.isConsumed && it.position != it.previousPosition }) ended = true
+                        if (final.changes.any { it.isConsumed && it.position != it.previousPosition }) gesture.end()
                     }
-                } while (pressed.isNotEmpty())
+                } while (event.changes.any { it.pressed })
             } finally {
                 preview(Offset.Zero, 1f)
             }
         }
     }
+
+private class PinchSequence(
+    val navigation: TimelineNavigation,
+    val resolve: (Offset) -> TimelineTarget?,
+    val preview: (Offset, Float) -> Unit,
+) {
+    private val initialStop = navigation.stop
+    private var firstSpan: Float? = null
+    private var anchor: TimelineTarget? = null
+    private var ended = false
+    var owned = false
+        private set
+
+    fun end() {
+        ended = true
+    }
+
+    fun update(
+        event: androidx.compose.ui.input.pointer.PointerEvent,
+        slop: Float,
+    ) {
+        val pressed = event.changes.filter { it.pressed }
+        if (pressed.size > 2 || firstSpan != null && pressed.size < 2) end()
+        if (!owned && event.changes.any { it.isConsumed }) end()
+        if (ended || pressed.size != 2) return
+        val a = pressed.first().position
+        val b = pressed.last().position
+        val focus = (a + b) / 2f
+        val span = (a - b).getDistance()
+        if (firstSpan == null) {
+            firstSpan = span
+            anchor = resolve(focus)
+        }
+        val start = requireNotNull(firstSpan)
+        val target = anchor ?: return
+        if (abs(span - start) > slop) owned = true
+        if (owned && start > 0f) {
+            val focal = target.copy(y = focus.y.toInt())
+            preview(focus, navigation.advance(span / start, initialStop, focal))
+        }
+    }
+}
 
 private fun TimelineNavigation.advance(
     raw: Float,

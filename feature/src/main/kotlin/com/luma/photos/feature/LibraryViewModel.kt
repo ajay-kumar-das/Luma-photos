@@ -120,7 +120,9 @@ class LibraryViewModel(
 
     internal var photoStop: Int
         get() = savedState.get<Int>("photoStop")?.coerceIn(LAST_STOP - 1, LAST_STOP) ?: LAST_STOP
-        set(value) { savedState["photoStop"] = value }
+        set(value) {
+            savedState["photoStop"] = value
+        }
 
     internal var browser: TimelineNavigation? = null
 
