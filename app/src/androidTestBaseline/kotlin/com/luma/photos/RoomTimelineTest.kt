@@ -22,6 +22,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
 import androidx.paging.PagingData
+import androidx.paging.filter
+import androidx.paging.map
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
@@ -45,7 +47,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -97,7 +101,7 @@ class RoomTimelineTest {
         session.release.complete(Unit)
         val group = compose.visibleTile("Mar 15, 2024, 2 items").fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertTrue(kotlin.math.abs(group.top + group.height * FOCAL_FRACTION - focal) <= group.height)
-        assertFirstGroup("Mar 15, 2024, 2 items")
+        compose.assertFirstGroup("Mar 15, 2024, 2 items")
         compose.onNodeWithText("All Photos").performClick()
         awaitPhoto()
         assertEquals(
@@ -108,6 +112,36 @@ class RoomTimelineTest {
                 ?.rowId,
         )
         Log.i("LumaCatalogBenchmark", "30000 rows: grouped pinch retained focal row 2")
+    }
+
+    @Test
+    fun accessibilityScrollSupersedesPendingFocalPlacement() {
+        session.maskFirstDay.value = true
+        startAndPinch()
+        session.release.complete(Unit)
+        compose.visibleTile("Mar 14, 2024, 20 items")
+        val grid = compose.onNode(hasScrollAction())
+        val before = compose.firstGroup()
+        val height = grid.fetchSemanticsNode().boundsInRoot.height
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, height) }
+        compose.waitUntil(LOAD_TIMEOUT_MS) { compose.firstGroup() != before }
+        val chosen = compose.firstGroup()
+        // The old focal row (2) is still unavailable. A semantic scroll must own the new anchor now.
+        compose.waitUntil(LOAD_TIMEOUT_MS) {
+            (
+                session.activeAnchor
+                    ?.invoke()
+                    ?.id
+                    ?.rowId ?: 0
+            ) > FIRST_SELECTED_ROW
+        }
+        val afterInput = session.activeAnchor?.invoke()
+        session.maskFirstDay.value = false
+        compose.waitUntil(LOAD_TIMEOUT_MS) { session.unmasked.isCompleted }
+        compose.waitForIdle()
+        compose.visibleTile(chosen)
+        compose.onNodeWithContentDescription("Mar 15, 2024, 2 items").assertDoesNotExist()
+        assertEquals(afterInput, session.restartAnchor.get())
     }
 
     @Test
@@ -124,7 +158,7 @@ class RoomTimelineTest {
                 ?.rowId,
         )
         session.release.complete(Unit)
-        assertFirstGroup("Mar 14, 2024, 20 items")
+        compose.assertFirstGroup("Mar 14, 2024, 20 items")
         compose.onNodeWithContentDescription("Mar 15, 2024", substring = true).assertDoesNotExist()
         compose.onNodeWithText("All Photos").performClick()
         awaitPhoto()
@@ -309,25 +343,16 @@ class RoomTimelineTest {
         }
     }
 
-    private fun assertFirstGroup(label: String) {
-        compose.waitUntil(LOAD_TIMEOUT_MS) {
-            compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
-        }
-        val tile =
-            compose
-                .onNodeWithContentDescription(label)
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val grid = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
-        org.junit.Assert.assertTrue(kotlin.math.abs(grid.top - tile.top) <= tile.height)
-    }
-
     internal class RoomSession(
         private val repository: TimelineRepository,
     ) : LibrarySession {
         override val access = MutableStateFlow<LibraryAccess>(available(1, AccessKind.FULL))
         val release = CompletableDeferred<Unit>()
+        val maskFirstDay = MutableStateFlow(false)
+        val unmasked = CompletableDeferred<Unit>()
+        val restartAnchor = AtomicReference<TimelinePosition?>()
+
+        @Volatile var activeAnchor: (() -> TimelinePosition?)? = null
         val pagers = AtomicInteger()
         val reads = AtomicInteger()
         var fixture: TimelineJpeg? = null
@@ -336,6 +361,7 @@ class RoomTimelineTest {
         @Volatile
         var epoch = 0L
 
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         override fun timeline(
             access: LibraryAccess.Available,
             level: TimelineLevel,
@@ -348,7 +374,28 @@ class RoomTimelineTest {
                 epoch = access.scope.epoch
                 if (level == TimelineLevel.DAYS) release.await()
                 val view = CatalogView(access.grants, setOf("external"), "selected")
-                emitAll(repository.timeline(view, level, zone, anchor) { this@RoomSession.access.value == access })
+
+                fun pages() = repository.timeline(view, level, zone, anchor) { this@RoomSession.access.value == access }
+                if (level == TimelineLevel.DAYS && maskFirstDay.value) {
+                    activeAnchor = anchor
+                    emitAll(
+                        maskFirstDay.flatMapLatest { hidden ->
+                            restartAnchor.set(anchor())
+                            pages().map { page ->
+                                if (hidden) {
+                                    page.filter { it.media.position.id.rowId > 2 }
+                                } else {
+                                    page.map {
+                                        unmasked.complete(Unit)
+                                        it
+                                    }
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    emitAll(pages())
+                }
             }
 
         override suspend fun whileVisible() = Unit
@@ -440,3 +487,24 @@ private fun ComposeContentTestRule.nativeCounts(
     waitUntil(LOAD_TIMEOUT_MS) { native.completed.get() == session.reads.get() && native.successes.get() > 0 }
     return Triple(session.reads.get(), native.entries.get(), session.pagers.get())
 }
+
+private fun ComposeContentTestRule.assertFirstGroup(label: String) {
+    this.waitUntil(LOAD_TIMEOUT_MS) {
+        this.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+    }
+    val tile =
+        this
+            .onNodeWithContentDescription(label)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+    val grid = this.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+    org.junit.Assert.assertTrue(kotlin.math.abs(grid.top - tile.top) <= tile.height)
+}
+
+private fun ComposeContentTestRule.firstGroup(): String =
+    onAllNodesWithContentDescription("items", substring = true)
+        .fetchSemanticsNodes()
+        .minWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left }))
+        .config[SemanticsProperties.ContentDescription]
+        .single()
