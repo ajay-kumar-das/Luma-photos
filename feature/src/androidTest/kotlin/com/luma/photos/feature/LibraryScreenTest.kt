@@ -254,7 +254,7 @@ class LibraryScreenTest {
         )
         val restored = LibraryViewModel(session, saved)
         assertEquals(TimelineLevel.MONTHS, restored.level.value)
-        assertEquals(0.6f, restored.viewportFraction())
+        assertEquals(0.6f, restored.viewportFraction)
         restored.timeline(available(3, AccessKind.FULL), TimelineLevel.ALL_PHOTOS, zone)
         assertEquals(older.position, session.requestedAnchor)
     }
@@ -277,7 +277,7 @@ class LibraryScreenTest {
         val recreated = LibraryViewModel(session, saved)
         recreated.timeline(available(7, AccessKind.SELECTED), TimelineLevel.ALL_PHOTOS, zone)
         assertEquals(nearest, session.requestedAnchor)
-        assertEquals(0.5f, recreated.viewportFraction())
+        assertEquals(0.5f, recreated.viewportFraction)
     }
 
     private fun available(
