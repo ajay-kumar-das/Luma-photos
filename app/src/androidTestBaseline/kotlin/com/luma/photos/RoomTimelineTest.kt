@@ -66,6 +66,7 @@ class RoomTimelineTest {
     private lateinit var database: CatalogDatabase
     private lateinit var session: RoomSession
     private val zone = ZoneId.of("UTC")
+    private val activeZone = androidx.compose.runtime.mutableStateOf(zone)
 
     @Before
     fun seedCatalog() {
@@ -103,7 +104,7 @@ class RoomTimelineTest {
         org.junit.Assert.assertTrue(kotlin.math.abs(group.top + group.height * FOCAL_FRACTION - focal) <= group.height)
         compose.assertFirstGroup("Mar 15, 2024, 2 items")
         compose.onNodeWithText("All Photos").performClick()
-        awaitPhoto()
+        compose.awaitPhoto()
         assertEquals(
             2L,
             session.requested
@@ -145,6 +146,21 @@ class RoomTimelineTest {
     }
 
     @Test
+    fun pendingUtcRestoreCannotPublishAfterZoneChangeAndAccessLoss() {
+        startAndPinch()
+        val nextZone = ZoneId.of("Pacific/Kiritimati")
+        compose.runOnIdle { activeZone.value = nextZone }
+        compose.waitUntil(LOAD_TIMEOUT_MS) { session.observedZone.get() == nextZone }
+        compose.runOnIdle { session.access.value = LibraryAccess.Denied }
+        compose.onNodeWithText("Allow access").assertIsDisplayed()
+        session.release.complete(Unit)
+        compose.onNodeWithTag("timeline-surface").assertDoesNotExist()
+        compose.runOnIdle { session.access.value = available(2, AccessKind.SELECTED) }
+        compose.assertFirstGroup("Mar 15, 2024, 20 items")
+        compose.onNodeWithContentDescription("Mar 16, 2024, 2 items").assertDoesNotExist()
+    }
+
+    @Test
     fun removalDuringGroupedRefreshSelectsNearestVisibleDay() {
         startAndPinch()
         database.openHelper.writableDatabase.execSQL("DELETE FROM media WHERE rowId = 2")
@@ -161,7 +177,7 @@ class RoomTimelineTest {
         compose.assertFirstGroup("Mar 14, 2024, 20 items")
         compose.onNodeWithContentDescription("Mar 15, 2024", substring = true).assertDoesNotExist()
         compose.onNodeWithText("All Photos").performClick()
-        awaitPhoto()
+        compose.awaitPhoto()
         assertEquals(
             FIRST_SELECTED_ROW,
             session.requested
@@ -267,7 +283,7 @@ class RoomTimelineTest {
         compose.setContent {
             androidx.compose.runtime.key(model.value) { MaterialTheme { libraryScreen(model.value, {}, {}, zone) } }
         }
-        awaitPhoto()
+        compose.awaitPhoto()
         val grid = compose.onNode(hasScrollAction())
 
         fun firstRow() =
@@ -312,8 +328,8 @@ class RoomTimelineTest {
 
     private fun startAndPinch(): Float {
         val model = LibraryViewModel(session, SavedStateHandle())
-        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
-        awaitPhoto()
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, activeZone.value) } }
+        compose.awaitPhoto()
         val target = compose.onAllNodesWithContentDescription("Photo,", substring = true)[1]
         val bounds = target.fetchSemanticsNode().boundsInRoot
         target.performTouchInput {
@@ -337,12 +353,6 @@ class RoomTimelineTest {
         return bounds.top + bounds.height * FOCAL_FRACTION
     }
 
-    private fun awaitPhoto() {
-        compose.waitUntil(LOAD_TIMEOUT_MS) {
-            compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().size >= 2
-        }
-    }
-
     internal class RoomSession(
         private val repository: TimelineRepository,
     ) : LibrarySession {
@@ -357,6 +367,7 @@ class RoomTimelineTest {
         val reads = AtomicInteger()
         var fixture: TimelineJpeg? = null
         val requested = AtomicReference<TimelinePosition?>()
+        val observedZone = AtomicReference<ZoneId>()
 
         @Volatile
         var epoch = 0L
@@ -371,6 +382,7 @@ class RoomTimelineTest {
             flow {
                 pagers.incrementAndGet()
                 requested.set(anchor())
+                observedZone.set(zone)
                 epoch = access.scope.epoch
                 if (level == TimelineLevel.DAYS) release.await()
                 val view = CatalogView(access.grants, setOf("external"), "selected")
@@ -508,3 +520,9 @@ private fun ComposeContentTestRule.firstGroup(): String =
         .minWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left }))
         .config[SemanticsProperties.ContentDescription]
         .single()
+
+private fun ComposeContentTestRule.awaitPhoto() {
+    this.waitUntil(LOAD_TIMEOUT_MS) {
+        this.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().size >= 2
+    }
+}

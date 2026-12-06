@@ -1,20 +1,21 @@
 package com.luma.photos.feature
 
-import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
+import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import com.luma.photos.core.AccessScope
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal data class TimelinePage(
@@ -66,10 +67,14 @@ internal fun rememberViewport(
         val ticket = nav.ticket
         val target = nav.target
         val fraction = model.viewportFraction
+        var committed = false
         val restoration =
             launch {
                 if (target != null) {
-                    page.place(target, { nav.current(ticket) })?.let { model.rememberViewport(it, 0f) }
+                    page.place(target) { nav.current(ticket) }?.let {
+                        model.rememberViewport(it, 0f)
+                        committed = true
+                    }
                 } else {
                     val tile =
                         snapshotFlow {
@@ -81,18 +86,10 @@ internal fun rememberViewport(
                     }
                 }
             }
-        val interrupt =
-            launch {
-                page.grid.interactionSource.interactions
-                    .filterIsInstance<DragInteraction.Start>()
-                    .first()
-                restoration.cancel()
-            }
         restoration.join()
-        interrupt.cancel()
         if (!nav.current(ticket)) return@LaunchedEffect
         nav.releaseTarget()
-        var placed = if (target == null) null else page.top()
+        var placed = if (committed) page.top() else null
         snapshotFlow(page::top).filterNotNull().collect { (entry, offset) ->
             if (nav.current(ticket) && (entry to offset) != placed) {
                 placed = null
@@ -106,25 +103,64 @@ private suspend fun TimelinePage.place(
     target: TimelineTarget,
     current: () -> Boolean,
 ): TimelineEntry? {
-    val match =
-        snapshotFlow {
-            val snapshot = items.itemSnapshotList
-            val index = snapshot.indexOfFirst { it?.let(target::matches) == true }
-            val state = items.loadState
-            val terminal =
-                state.refresh is androidx.paging.LoadState.Error ||
-                    state.prepend.endOfPaginationReached &&
-                    state.append.endOfPaginationReached
-            if (index >= 0 || terminal) index to snapshot.getOrNull(index) else null
-        }.filterNotNull().first()
-    val (index, expected) = match
-    if (index < 0 || !current()) return null
-    grid.scrollToItem(index, -target.y)
-    val tile = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == expected?.stableKey }
-    if (tile != null && current()) {
-        val offset = (target.tileFraction * tile.size.height).roundToInt() - target.y
-        grid.scrollToItem(index, offset)
+    // Empty and failed destinations have no grid layout on which to acquire a scroll mutation.
+    snapshotFlow { destination(target) != null || grid.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+    var index = destination(target)
+    if (index == null) {
+        // Waiting participates in Compose scroll arbitration. A later drag, keyboard or
+        // semantics scroll cancels this child job before the delayed target can publish.
+        // Leave the mutation before using scrollToItem, which owns its own mutation.
+        grid.scroll { index = snapshotFlow { destination(target) }.filterNotNull().first() }
     }
-    val rendered = grid.layoutInfo.visibleItemsInfo.any { it.index == index && it.key == expected?.stableKey }
-    return items.itemSnapshotList.getOrNull(index)?.takeIf { current() && rendered && it == expected }
+    val start = index ?: -1
+    var accepted: TimelineEntry? = null
+    if (start >= 0 && current()) {
+        grid.scrollToItem(start, -target.y)
+        var remaining = MAX_PLACEMENT_PASSES
+        while (accepted == null && remaining > 0 && current()) {
+            remaining--
+            val tile = renderedTarget(target) ?: break
+            val offset = (target.tileFraction * tile.size.height).roundToInt() - target.y
+            grid.scrollToItem(tile.index, offset)
+            val placed = renderedTarget(target)
+            if (placed != null && accepts(placed, target) && current()) {
+                accepted = items.itemSnapshotList.getOrNull(placed.index)
+            }
+        }
+    }
+    return accepted
 }
+
+private fun TimelinePage.destination(target: TimelineTarget): Int? {
+    val index = items.itemSnapshotList.indexOfFirst { it?.let(target::matches) == true }
+    val state = items.loadState
+    val exhausted = state.prepend.endOfPaginationReached && state.append.endOfPaginationReached
+    val terminal = state.refresh is LoadState.Error || exhausted
+    return index.takeIf { it >= 0 || terminal }
+}
+
+private fun TimelinePage.renderedTarget(target: TimelineTarget): LazyGridItemInfo? =
+    grid.layoutInfo.visibleItemsInfo.firstOrNull { tile ->
+        val entry = items.itemSnapshotList.getOrNull(tile.index)
+        entry != null && entry.stableKey == tile.key && target.matches(entry)
+    }
+
+private fun TimelinePage.accepts(
+    tile: LazyGridItemInfo,
+    target: TimelineTarget,
+): Boolean {
+    val height = tile.size.height
+    val error = tile.offset.y + target.tileFraction * height - target.y
+    val atStart = !grid.canScrollBackward && items.loadState.prepend.endOfPaginationReached
+    val atEnd = !grid.canScrollForward && items.loadState.append.endOfPaginationReached
+    return focalPlacementAccepted(height, error, atStart, atEnd)
+}
+
+private const val MAX_PLACEMENT_PASSES = 2
+
+internal fun focalPlacementAccepted(
+    rowHeight: Int,
+    errorPx: Float,
+    atStart: Boolean,
+    atEnd: Boolean,
+): Boolean = rowHeight > 0 && (abs(errorPx) <= rowHeight || errorPx < 0 && atStart || errorPx > 0 && atEnd)
