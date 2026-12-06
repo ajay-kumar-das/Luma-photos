@@ -189,9 +189,7 @@ class RoomTimelineTest {
             down(1, origin + gap)
             for (frame in 1..PREVIEW_FRAMES) {
                 val spread = gap * (1f + frame * PREVIEW_INCREMENT)
-                updatePointerTo(0, origin - spread)
-                updatePointerTo(1, origin + spread)
-                move()
+                spreadAt(origin, spread)
             }
         }
         compose.waitForIdle()
@@ -199,22 +197,16 @@ class RoomTimelineTest {
         assertEquals(initialWorkers, native.entries.get())
         assertEquals(initialPagers, session.pagers.get())
         surface.performTouchInput {
-            updatePointerTo(0, origin - gap * FULL_SPREAD)
-            updatePointerTo(1, origin + gap * FULL_SPREAD)
-            move()
+            spreadAt(origin, gap * FULL_SPREAD)
         }
         compose.onNodeWithText("All Photos").assertIsSelected()
         surface.performTouchInput {
-            updatePointerTo(0, origin - gap * NEAR_TERMINAL)
-            updatePointerTo(1, origin + gap * NEAR_TERMINAL)
-            move()
+            spreadAt(origin, gap * NEAR_TERMINAL)
         }
         val terminal = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         assertEquals("Show five columns", terminal.label)
         surface.performTouchInput {
-            updatePointerTo(0, origin - gap)
-            updatePointerTo(1, origin + gap)
-            move()
+            spreadAt(origin, gap)
             up(1)
             up(0)
         }
@@ -223,21 +215,15 @@ class RoomTimelineTest {
         surface.performTouchInput {
             down(0, origin - gap)
             down(1, origin + gap)
-            updatePointerTo(0, origin - gap * MONTH_SPAN)
-            updatePointerTo(1, origin + gap * MONTH_SPAN)
-            move()
+            spreadAt(origin, gap * MONTH_SPAN)
         }
         compose.onNodeWithText("Months").assertIsSelected()
         surface.performTouchInput {
-            updatePointerTo(0, origin - gap * DAY_SPAN)
-            updatePointerTo(1, origin + gap * DAY_SPAN)
-            move()
+            spreadAt(origin, gap * DAY_SPAN)
         }
         compose.onNodeWithText("Loading media…").assertIsDisplayed()
         surface.performTouchInput {
-            updatePointerTo(0, origin - gap * MONTH_SPAN)
-            updatePointerTo(1, origin + gap * MONTH_SPAN)
-            move()
+            spreadAt(origin, gap * MONTH_SPAN)
             up(1)
             up(0)
         }
@@ -432,4 +418,13 @@ private fun ComposeContentTestRule.assertTieOrder(
     val first = visibleTile(video).fetchSemanticsNode().boundsInRoot
     val second = visibleTile(photo).fetchSemanticsNode().boundsInRoot
     org.junit.Assert.assertTrue(first.top < second.top || (first.top == second.top && first.left < second.left))
+}
+
+private fun androidx.compose.ui.test.TouchInjectionScope.spreadAt(
+    origin: Offset,
+    gap: Offset,
+) {
+    updatePointerTo(0, origin - gap)
+    updatePointerTo(1, origin + gap)
+    move()
 }
