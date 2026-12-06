@@ -178,12 +178,7 @@ class RoomTimelineTest {
         val surface = compose.onNodeWithTag("timeline-surface")
         val origin = tile.center - surface.fetchSemanticsNode().boundsInRoot.topLeft
         val gap = Offset(tile.width / INITIAL_GAP_DIVISOR, 0f)
-        compose.waitUntil(LOAD_TIMEOUT_MS) {
-            native.successes.get() == session.reads.get() && native.successes.get() > 0
-        }
-        val initialWorkers = native.entries.get()
-        val initialReads = session.reads.get()
-        val initialPagers = session.pagers.get()
+        val initial = compose.nativeCounts(session, native)
         surface.performTouchInput {
             down(0, origin - gap)
             down(1, origin + gap)
@@ -193,9 +188,8 @@ class RoomTimelineTest {
             }
         }
         compose.waitForIdle()
-        assertEquals(initialReads, session.reads.get())
-        assertEquals(initialWorkers, native.entries.get())
-        assertEquals(initialPagers, session.pagers.get())
+        assertEquals(initial, compose.nativeCounts(session, native))
+        Log.i("LumaCatalogBenchmark", "Preview frames=$PREVIEW_FRAMES reads/workers/pagers=$initial")
         surface.performTouchInput {
             spreadAt(origin, gap * FULL_SPREAD)
         }
@@ -427,4 +421,12 @@ private fun androidx.compose.ui.test.TouchInjectionScope.spreadAt(
     updatePointerTo(0, origin - gap)
     updatePointerTo(1, origin + gap)
     move()
+}
+
+private fun ComposeContentTestRule.nativeCounts(
+    session: RoomTimelineTest.RoomSession,
+    native: TimelineJpeg,
+): Triple<Int, Int, Int> {
+    waitUntil(LOAD_TIMEOUT_MS) { native.successes.get() == session.reads.get() && native.successes.get() > 0 }
+    return Triple(session.reads.get(), native.entries.get(), session.pagers.get())
 }

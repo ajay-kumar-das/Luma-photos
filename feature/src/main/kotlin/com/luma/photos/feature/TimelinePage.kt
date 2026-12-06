@@ -110,13 +110,13 @@ private suspend fun TimelinePage.place(
         snapshotFlow {
             val snapshot = items.itemSnapshotList
             val index = snapshot.indexOfFirst { it?.let(target::matches) == true }
-            index to snapshot.getOrNull(index)
-        }.first { (index, _) ->
-            index >= 0 ||
-                items.loadState.refresh is androidx.paging.LoadState.Error ||
-                items.loadState.append.endOfPaginationReached &&
-                items.itemCount == 0
-        }
+            val state = items.loadState
+            val terminal =
+                state.refresh is androidx.paging.LoadState.Error ||
+                    state.prepend.endOfPaginationReached &&
+                    state.append.endOfPaginationReached
+            if (index >= 0 || terminal) index to snapshot.getOrNull(index) else null
+        }.filterNotNull().first()
     val (index, expected) = match
     if (index < 0 || !current()) return null
     grid.scrollToItem(index, -target.y)
