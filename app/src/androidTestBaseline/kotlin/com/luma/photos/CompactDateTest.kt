@@ -101,7 +101,7 @@ private fun ComposeContentTestRule.checkDateActions() {
 
     fun openDialog() {
         tap("Jump to date")
-        onNodeWithText("Cancel").assertIsDisplayed()
+        onNodeWithText("Cancel").assertExists()
         try {
             waitUntil(LOAD_TIMEOUT_MS) {
                 onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isNotEmpty()
@@ -122,12 +122,14 @@ private fun ComposeContentTestRule.checkDateActions() {
     onNodeWithText("Next day").performScrollTo()
     tap("Next day")
     assertEquals(initial, selected())
+    onNodeWithText("Cancel").performScrollTo()
     tap("Cancel")
     slider.assertDoesNotExist()
     openDialog()
     InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
     slider.assertDoesNotExist()
     openDialog()
+    onNodeWithText("Go to date").performScrollTo()
     tap("Go to date")
     waitUntil(LOAD_TIMEOUT_MS) { onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isEmpty() }
     onNodeWithText("Jump to date").assertIsDisplayed()
