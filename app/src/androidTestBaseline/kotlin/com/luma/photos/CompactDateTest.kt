@@ -18,8 +18,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.feature.LibraryViewModel
 import com.luma.photos.feature.libraryScreen
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.BeforeClass
 import org.junit.Test
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -34,6 +36,33 @@ class CompactDateTest : RoomTimelineFixture() {
     fun compactDateControlsRemainOperable() {
         checkCompactDates(compose, session, zone)
     }
+
+    companion object {
+        private var previous: String? = null
+
+        private fun shell(command: String): String =
+            ParcelFileDescriptor
+                .AutoCloseInputStream(
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+                ).bufferedReader()
+                .use { it.readText() }
+
+        // Resize before the Compose rule creates its Activity. Resizing a live host recreates it.
+        @BeforeClass
+        @JvmStatic
+        fun compactWindow() {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val density = context.resources.displayMetrics.density
+            previous = shell("wm size").substringAfter("Override size:", "reset").trim()
+            shell("wm size ${(WIDTH * density).roundToInt()}x${(HEIGHT * density).roundToInt()}")
+        }
+
+        @AfterClass
+        @JvmStatic
+        fun restoreWindow() {
+            previous?.let { shell("wm size $it") }
+        }
+    }
 }
 
 private fun checkCompactDates(
@@ -41,30 +70,20 @@ private fun checkCompactDates(
     session: RoomTimelineTest.RoomSession,
     zone: ZoneId,
 ) {
-    val instrumentation = InstrumentationRegistry.getInstrumentation()
-
-    fun shell(command: String): String =
-        ParcelFileDescriptor
-            .AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
-            .bufferedReader()
-            .use { it.readText() }
-
-    val previous = shell("wm size").substringAfter("Override size:", "reset").trim()
-    val context = instrumentation.targetContext
-    val density = context.resources.displayMetrics.density
-    try {
-        shell("wm size ${(WIDTH * density).roundToInt()}x${(HEIGHT * density).roundToInt()}")
-        compose.waitUntil { context.resources.configuration.screenWidthDp in WIDTH - 1..WIDTH + 1 }
-        val model = LibraryViewModel(session, SavedStateHandle())
-        compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, FONT_SCALE)) {
-                libraryScreen(model, {}, {}, zone)
-            }
-        }
-        compose.checkDateActions()
-    } finally {
-        shell("wm size $previous")
+    compose.waitUntil {
+        val config =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext.resources.configuration
+        config.screenWidthDp in WIDTH - 1..WIDTH + 1 && config.screenHeightDp <= HEIGHT
     }
+    val model = LibraryViewModel(session, SavedStateHandle())
+    compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, FONT_SCALE)) {
+            libraryScreen(model, {}, {}, zone)
+        }
+    }
+    compose.checkDateActions()
 }
 
 private fun ComposeContentTestRule.checkDateActions() {
