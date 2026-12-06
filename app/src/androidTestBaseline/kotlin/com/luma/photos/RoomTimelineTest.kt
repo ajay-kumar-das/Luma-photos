@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
@@ -208,7 +207,8 @@ class RoomTimelineTest {
         assertEquals(-1, indexOf(mediaKey(1)))
         val count = session.pagers.get()
         val surface = compose.onNodeWithTag("timeline-surface")
-        surface.performSemanticsAction(SemanticsActions.CustomActions) { actions -> actions.single().action() }
+        val action = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        compose.runOnIdle { org.junit.Assert.assertTrue(action.action()) }
         compose.waitForIdle()
         assertEquals(count, session.pagers.get())
         compose.onNodeWithTag(mediaKey(DEEP_ROW + 1)).assertIsDisplayed()
