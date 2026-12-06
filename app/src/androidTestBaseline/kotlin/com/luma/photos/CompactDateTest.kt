@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -85,6 +87,9 @@ private fun checkCompactDates(
             libraryScreen(model, {}, {}, zone)
         }
     }
+    compose.waitUntil(LOAD_TIMEOUT_MS) {
+        compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
     compose.checkDateActions()
 }
 
@@ -93,6 +98,8 @@ private fun ComposeContentTestRule.checkDateActions() {
 
     fun openDialog() {
         tap("Jump to date")
+        android.util.Log.i("LumaCompactTest", onAllNodes(isRoot()).printToString(maxDepth = 12))
+        onNodeWithText("Cancel").assertIsDisplayed()
         waitUntil(LOAD_TIMEOUT_MS) {
             onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().size == 1
         }
