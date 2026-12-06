@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
@@ -200,6 +199,7 @@ private fun timelineGrid(
     modifier: Modifier,
 ) {
     val (grid, items, level) = page
+    val snapshot = items.itemSnapshotList
     rememberViewport(viewModel, page, nav)
     prefetchTimeline(viewModel, grid, items, page.scope)
 
@@ -222,8 +222,13 @@ private fun timelineGrid(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, page, viewModel) { nav.drill(entry, page.top()) } }
+                // A layout may still ask for keys from its previous interval after Paging drops a page.
+                items(snapshot.size, key = { index -> snapshot[index]?.stableKey ?: index }) { index ->
+                    if (items.itemSnapshotList === snapshot) {
+                        items[index]?.let { entry ->
+                            timelineTile(entry, page, viewModel) { nav.drill(entry, page.top()) }
+                        }
+                    }
                 }
                 if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
                     item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
