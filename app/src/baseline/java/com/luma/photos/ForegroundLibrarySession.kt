@@ -70,6 +70,11 @@ internal class ForegroundLibrarySession(
 
     private var viewingPhoto = false
 
+    override fun photoInfo(
+        ref: MediaRef,
+        scope: AccessScope,
+    ) = dependencies.provider.photoInfo(ref) { stillAuthorized(scope, ref) }
+
     override fun viewingPhoto(active: Boolean) {
         synchronized(stateLock) { viewingPhoto = active }
     }

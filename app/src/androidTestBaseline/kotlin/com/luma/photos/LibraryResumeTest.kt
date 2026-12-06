@@ -1,12 +1,8 @@
 package com.luma.photos
 
-import android.Manifest.permission.READ_EXTERNAL_STORAGE
-import android.Manifest.permission.READ_MEDIA_IMAGES
-import android.Manifest.permission.READ_MEDIA_VIDEO
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
@@ -28,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipe
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -62,6 +59,7 @@ class LibraryResumeTest {
         var removed = false
         try {
             publishRedJpeg(resolver, uri)
+            writeCameraModel(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             seedNeighbors(resolver, collection, instant, neighbors)
             val prefix = "${MediaStore.VOLUME_EXTERNAL_PRIMARY}:${android.content.ContentUris.parseId(uri)}:"
@@ -100,17 +98,6 @@ class LibraryResumeTest {
         }
     }
 
-    private fun grantLibraryAccess(instrumentation: android.app.Instrumentation) {
-        val permissions =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                listOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
-            } else {
-                listOf(READ_EXTERNAL_STORAGE)
-            }
-        val app = instrumentation.targetContext.packageName
-        permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(app, it) }
-    }
-
     private fun seedNeighbors(
         resolver: ContentResolver,
         collection: Uri,
@@ -140,6 +127,12 @@ class LibraryResumeTest {
         val before = tile.fetchSemanticsNode().boundsInRoot
         tile.performClick()
         waitForRed("Full-screen photo")
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Photo information").assertExists()
+        scenario.recreate()
+        waitForRed("Full-screen photo")
+        compose.onNodeWithText("Photo information").assertDoesNotExist()
+        verifyInfoGestures()
         verifyViewerGestures()
         val photo = compose.onNodeWithContentDescription("Full-screen photo")
         photo.performTouchInput {
@@ -172,6 +165,38 @@ class LibraryResumeTest {
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         waitForRed(matcher)
         assertEquals(before, tile.fetchSemanticsNode().boundsInRoot)
+    }
+
+    private fun verifyInfoGestures() {
+        val photo = compose.onNodeWithContentDescription("Full-screen photo")
+
+        fun swipeUp() =
+            photo.performTouchInput {
+                down(center)
+                moveTo(Offset(center.x, height * (1f - SWIPE_END)))
+                up()
+            }
+        compose.onNodeWithText("Zoom in").performClick()
+        swipeUp()
+        compose.onNodeWithText("Photo information").assertDoesNotExist()
+        compose.onNodeWithText("Reset zoom").performClick()
+        swipeUp()
+        compose.waitUntil(LOAD_TIMEOUT_MS) {
+            compose.onAllNodesWithText("Generated Camera").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("image/jpeg").assertExists()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText("Photo information").assertDoesNotExist()
+        photo.assertExists()
+        val distance = photo.fetchSemanticsNode().boundsInRoot.height * SWIPE_END
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Photo information").performTouchInput {
+            swipe(center, center + Offset(0f, distance))
+        }
+        compose.waitUntil(LOAD_TIMEOUT_MS) {
+            compose.onAllNodesWithText("Photo information").fetchSemanticsNodes().isEmpty()
+        }
+        photo.assertExists()
     }
 
     private fun verifyViewerGestures() {

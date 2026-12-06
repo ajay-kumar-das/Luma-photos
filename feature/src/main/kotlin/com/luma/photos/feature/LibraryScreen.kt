@@ -75,7 +75,7 @@ fun libraryScreen(
     val level by viewModel.level.collectAsStateWithLifecycle()
     val photo by viewModel.photo.collectAsStateWithLifecycle()
     photo?.let { ref ->
-        photoViewer(ref, access, viewModel.previews) { viewModel.selectPhoto(null) }
+        photoViewer(ref, access, viewModel.previews, viewModel.photoInfo) { viewModel.selectPhoto(null) }
         return
     }
     Column(modifier.fillMaxSize().padding(horizontal = 12.dp)) {

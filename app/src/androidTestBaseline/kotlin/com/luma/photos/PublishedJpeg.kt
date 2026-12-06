@@ -1,8 +1,12 @@
 package com.luma.photos
 
+import android.Manifest.permission.READ_EXTERNAL_STORAGE
+import android.Manifest.permission.READ_MEDIA_IMAGES
+import android.Manifest.permission.READ_MEDIA_VIDEO
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 
 private const val LANDMARK_X = 0.7f
 private const val LANDMARK_RADIUS = 0.04f
@@ -28,5 +32,27 @@ internal fun publishRedJpeg(
         }
     } finally {
         bitmap.recycle()
+    }
+}
+
+internal fun grantLibraryAccess(instrumentation: android.app.Instrumentation) {
+    val permissions =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
+        } else {
+            listOf(READ_EXTERNAL_STORAGE)
+        }
+    val app = instrumentation.targetContext.packageName
+    permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(app, it) }
+}
+
+internal fun writeCameraModel(
+    resolver: ContentResolver,
+    uri: Uri,
+) {
+    checkNotNull(resolver.openFileDescriptor(uri, "rw")).use {
+        val exif = android.media.ExifInterface(it.fileDescriptor)
+        exif.setAttribute(android.media.ExifInterface.TAG_MODEL, "Generated Camera")
+        exif.saveAttributes()
     }
 }
