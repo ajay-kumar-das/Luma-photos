@@ -3,6 +3,7 @@ package com.luma.photos.engine
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import android.provider.MediaStore
@@ -109,6 +110,14 @@ class NativeThumbnailProvider(
             Outcome.Error(Failure.DENIED)
         } catch (_: OperationCanceledException) {
             Outcome.Error(Failure.RETRYABLE)
+        } catch (failure: ImageDecoder.DecodeException) {
+            val reason =
+                if (failure.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) {
+                    Failure.RETRYABLE
+                } else {
+                    Failure.UNSUPPORTED
+                }
+            Outcome.Error(reason)
         } catch (_: IOException) {
             Outcome.Error(Failure.RETRYABLE)
         } catch (_: IllegalArgumentException) {

@@ -248,12 +248,11 @@ private fun timelineTile(
     val scope = page.scope
     val item = entry.media.summary
     var side by remember { mutableIntStateOf(0) }
-    val bitmap by key(item.ref, scope, side) {
-        produceState<Bitmap?>(null) {
+    val preview by key(item.ref, scope, side) {
+        produceState<Outcome<Bitmap>?>(null) {
             if (side == 0) return@produceState
             val request = ThumbnailRequest(item.ref, ThumbnailSize(side, side), scope)
-            val result = viewModel.previews.load(request)
-            value = (result as? Outcome.Ok)?.value
+            value = viewModel.previews.load(request)
         }
     }
     val caption = remember(entry, page.level, page.zone) { formatDate(entry, page.level, page.zone) }
@@ -282,7 +281,12 @@ private fun timelineTile(
                 .onSizeChanged { side = previewSide(it.width) }
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
-            bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            when (val image = preview) {
+                is Outcome.Ok ->
+                    Image(image.value.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                is Outcome.Error -> Text(stringResource(R.string.preview_unavailable), Modifier.align(Alignment.Center))
+                null -> Unit
+            }
             if (item.kind == MediaKind.VIDEO) {
                 Text(
                     stringResource(R.string.library_video_mark),

@@ -96,6 +96,72 @@ class LibraryResumeTest {
         }
     }
 
+    @Test
+    fun generatedHeicAndJpegRenderInTileAndViewer() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        grantLibraryAccess(instrumentation)
+        val resolver = instrumentation.targetContext.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        for ((name, mime) in listOf("control.heic" to "image/heic", "control.jpg" to "image/jpeg")) {
+            val values =
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            val uri = checkNotNull(resolver.insert(collection, values))
+            try {
+                instrumentation.context.assets.open(name).use { input ->
+                    checkNotNull(resolver.openOutputStream(uri)).use { output -> input.copyTo(output) }
+                }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                val scenario = compose.activityRule.scenario
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                val tile = generatedPhoto(uri)
+                waitForRed(tile)
+                compose.onNode(tile).performClick()
+                waitForRed("Full-screen photo")
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            } finally {
+                resolver.delete(uri, null, null)
+            }
+        }
+    }
+
+    @Test
+    fun unreadableImageStillOpensInfo() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        grantLibraryAccess(instrumentation)
+        val resolver = instrumentation.targetContext.contentResolver
+        val values =
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "malformed.jpg")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = checkNotNull(resolver.insert(collection, values))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { it.write(byteArrayOf(1, 2, 3)) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val scenario = compose.activityRule.scenario
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                compose.onAllNodesWithText("Preview unavailable").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(generatedPhoto(uri)).performClick()
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                compose.onAllNodesWithText("This image could not be decoded.").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Info").performClick()
+            compose.onNodeWithText("malformed.jpg").assertExists()
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
     private fun seedNeighbors(
         resolver: ContentResolver,
         collection: Uri,

@@ -3,6 +3,7 @@ package com.luma.photos.feature
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -59,7 +61,8 @@ internal fun photoViewer(
             val scope = (access as? LibraryAccess.Available)?.scope?.takeIf { phase == Lifecycle.State.RESUMED }
             var showInfo by remember(ref, scope) { mutableStateOf(false) }
             val target = size
-            val result by key(ref, scope, target) {
+            var attempt by remember(ref, scope) { mutableIntStateOf(0) }
+            val result by key(ref, scope, target, attempt) {
                 produceState<Outcome<Bitmap>?>(null) {
                     if (scope != null && target != null) {
                         value = provider.load(ThumbnailRequest(ref, target, scope, ImageUse.VIEWER))
@@ -73,7 +76,7 @@ internal fun photoViewer(
                         key(ref, scope, image.value) {
                             zoomablePhoto(image.value, close, showInfo) { showInfo = true }
                         }
-                    else -> viewerStatus(image as? Outcome.Error, access)
+                    else -> viewerStatus(image as? Outcome.Error, access) { attempt++ }
                 }
             }
             if (scope != null && !showInfo) {
@@ -99,15 +102,22 @@ internal fun photoViewer(
 private fun viewerStatus(
     error: Outcome.Error?,
     access: LibraryAccess,
+    retry: () -> Unit,
 ) {
     val message =
         when {
             error?.reason in unavailable -> R.string.viewer_unavailable
+            error?.reason == Failure.UNSUPPORTED -> R.string.viewer_decode_failed
             error != null -> R.string.viewer_failed
             access == LibraryAccess.Denied || access is LibraryAccess.Failed -> R.string.viewer_unavailable
             else -> R.string.viewer_loading
         }
-    Text(stringResource(message))
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(message))
+        if (error?.reason == Failure.RETRYABLE && access is LibraryAccess.Available) {
+            Button(onClick = retry) { Text(stringResource(R.string.library_retry)) }
+        }
+    }
 }
 
 private val unavailable = setOf(Failure.DENIED, Failure.STALE, Failure.MISSING)
