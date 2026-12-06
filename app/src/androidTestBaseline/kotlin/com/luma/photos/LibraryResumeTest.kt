@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipe
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -190,9 +191,7 @@ class LibraryResumeTest {
         val distance = photo.fetchSemanticsNode().boundsInRoot.height * SWIPE_END
         compose.onNodeWithText("Info").performClick()
         compose.onNodeWithText("Photo information").performTouchInput {
-            down(center)
-            moveTo(center + Offset(0f, distance))
-            up()
+            swipe(center, center + Offset(0f, distance))
         }
         compose.waitUntil(LOAD_TIMEOUT_MS) {
             compose.onAllNodesWithText("Photo information").fetchSemanticsNodes().isEmpty()

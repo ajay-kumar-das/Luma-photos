@@ -45,7 +45,8 @@ internal fun infoSheet(
     val sheet = rememberStandardBottomSheetState(initialValue = SheetValue.Expanded, skipHiddenState = false)
     BackHandler(onBack = close)
     LaunchedEffect(sheet.currentValue) {
-        if (sheet.currentValue == SheetValue.Hidden) close()
+        // With a zero peek height the partially expanded anchor also closes the sheet.
+        if (sheet.currentValue != SheetValue.Expanded) close()
     }
     BottomSheetScaffold(
         scaffoldState = rememberBottomSheetScaffoldState(sheet),

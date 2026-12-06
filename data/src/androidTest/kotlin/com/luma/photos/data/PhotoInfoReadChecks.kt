@@ -43,6 +43,7 @@ private suspend fun checkHeldRead(
     revoke: Boolean,
 ) = coroutineScope {
     val pipe = ParcelFileDescriptor.createPipe()
+    val readDescriptor = pipe[0].fileDescriptor
     val live = AtomicBoolean(true)
     // The duplicate observes bytes available without consuming them. Keep the writer open through cancellation.
     ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(pipe[0].fileDescriptor)).use { observer ->
@@ -78,7 +79,7 @@ private suspend fun checkHeldRead(
                         read.cancelAndJoin()
                     }
                 }
-                assertFalse(pipe[0].fileDescriptor.valid())
+                assertFalse(readDescriptor.valid())
                 val next = withTimeout(5000) { adapter.photoInfo(ref) { true }.toList() }
                 assertTrue(next.last() is Outcome.Ok)
                 assertNull((next.first() as Outcome.Ok).value.camera)
