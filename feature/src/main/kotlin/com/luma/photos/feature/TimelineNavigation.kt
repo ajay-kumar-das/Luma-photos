@@ -43,14 +43,30 @@ internal class TimelineNavigation(
         private set
     val history = mutableStateListOf<TimelineReturn>()
 
+    fun releaseTarget() {
+        target = null
+    }
+
+    fun current(ticket: Int): Boolean = this.ticket == ticket && model.access.value == access && model.browser === this
+
+    fun density(): Boolean {
+        val next = if (stop == LAST_STOP) LAST_STOP - 1 else LAST_STOP
+        move(next, model.viewportPosition?.let { TimelineTarget(it, 0) })
+        return true
+    }
+
     fun pick(level: TimelineLevel) {
         history.clear()
         move(initialStop(level), model.viewportPosition?.let { TimelineTarget(it, 0) })
     }
 
-    fun drill(entry: TimelineEntry) {
+    fun drill(
+        entry: TimelineEntry,
+        top: Pair<TimelineEntry, Float>?,
+    ) {
         if (stop >= TimelineLevel.ALL_PHOTOS.ordinal) return
-        history.add(TimelineReturn(stop, model.viewportPosition, model.viewportFraction))
+        val position = top?.first?.media?.position ?: model.viewportPosition
+        history.add(TimelineReturn(stop, position, top?.second ?: model.viewportFraction))
         move(stop + 1, TimelineTarget(entry.media.position, 0))
     }
 

@@ -22,6 +22,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -41,7 +43,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -144,11 +148,26 @@ private fun timelineBrowser(
     var focus by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableStateOf(1f) }
     val page = TimelinePage(grid, items, level, zone, access.scope)
+    var motion by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val systemScale = coroutineContext[MotionDurationScale]
+        androidx.compose.runtime
+            .snapshotFlow { systemScale?.scaleFactor != 0f }
+            .collect { motion = it }
+    }
+    val densityLabel = stringResource(if (nav.stop == LAST_STOP) R.string.library_dense else R.string.library_wide)
+    val densityAction =
+        Modifier.semantics {
+            if (level == TimelineLevel.ALL_PHOTOS) {
+                customActions = listOf(CustomAccessibilityAction(densityLabel, nav::density))
+            }
+        }
     val resolve by rememberUpdatedState<(Offset) -> TimelineEntry?>(page::hit)
+    val surface = Modifier.fillMaxSize().testTag("timeline-surface").then(densityAction)
     Box(
-        Modifier.fillMaxSize().testTag("timeline-surface").timelinePinch(nav, { resolve(it) }) { point, factor ->
+        surface.timelinePinch(nav, { resolve(it) }) { point, factor ->
             focus = point
-            scale = factor
+            scale = if (motion) factor else 1f
         },
     ) {
         key(level) {
@@ -201,7 +220,7 @@ private fun timelineGrid(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, page, viewModel) { nav.drill(entry) } }
+                    items[index]?.let { entry -> timelineTile(entry, page, viewModel) { nav.drill(entry, page.top()) } }
                 }
                 if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
                     item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }

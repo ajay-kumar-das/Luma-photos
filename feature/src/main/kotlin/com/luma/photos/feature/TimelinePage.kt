@@ -62,14 +62,22 @@ internal fun rememberViewport(
         val restoration =
             launch {
                 if (target != null) {
-                    snapshotFlow { page.items.itemSnapshotList.indexOfFirst { it?.let(target::matches) == true } }
-                        .collectLatest { index ->
-                            if (index >= 0 && nav.ticket == ticket) {
-                                page.grid.scrollToItem(index, -target.y)
-                                val entry = page.items.itemSnapshotList.getOrNull(index)
-                                if (entry != null && target.matches(entry)) model.rememberViewport(entry, 0f)
+                    snapshotFlow {
+                        val snapshot = page.items.itemSnapshotList
+                        val index = snapshot.indexOfFirst { it?.let(target::matches) == true }
+                        index to snapshot.getOrNull(index)
+                    }.collectLatest { (index, expected) ->
+                        if (index >= 0 && nav.current(ticket)) {
+                            page.grid.scrollToItem(index, -target.y)
+                            val entry = page.items.itemSnapshotList.getOrNull(index)
+                            val tile =
+                                page.grid.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.index == index }
+                            if (entry != null && entry == expected && tile?.key == entry.stableKey) {
+                                model.rememberViewport(entry, 0f)
                             }
                         }
+                    }
                 } else {
                     val tile =
                         snapshotFlow {
@@ -86,11 +94,12 @@ internal fun rememberViewport(
                 .filterIsInstance<DragInteraction.Start>()
                 .first()
             restoration.cancel()
+            nav.releaseTarget()
         } else {
             restoration.join()
         }
         snapshotFlow(page::top).filterNotNull().collect { (entry, offset) ->
-            if (nav.ticket == ticket) model.rememberViewport(entry, offset)
+            if (nav.current(ticket)) model.rememberViewport(entry, offset)
         }
     }
 }

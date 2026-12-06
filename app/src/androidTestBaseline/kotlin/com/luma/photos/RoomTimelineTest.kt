@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
@@ -147,7 +148,7 @@ class RoomTimelineTest {
         compose.visibleTile(year).performClick()
         compose.visibleTile(month).performClick()
         compose.visibleTile(day).performClick()
-        assertTieOrder(video, photo)
+        compose.assertTieOrder(video, photo)
         for (label in listOf(day, month, year)) {
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             compose.visibleTile(label)
@@ -184,13 +185,30 @@ class RoomTimelineTest {
         compose.visibleTile("2024,")
     }
 
-    private fun assertTieOrder(
-        video: String,
-        photo: String,
-    ) {
-        val first = compose.visibleTile(video).fetchSemanticsNode().boundsInRoot
-        val second = compose.visibleTile(photo).fetchSemanticsNode().boundsInRoot
-        org.junit.Assert.assertTrue(first.top < second.top || (first.top == second.top && first.left < second.left))
+    @Test
+    fun deepAfterPageDropsChangesDensityWithoutOpeningAnotherPager() {
+        val model = LibraryViewModel(session, SavedStateHandle())
+        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        awaitPhoto()
+        val grid = compose.onNode(hasScrollAction())
+        // Advance by identity, since Paging can prepend and drop rows at either end.
+        for (row in PAGE_STRIDE..DEEP_ROW step PAGE_STRIDE) {
+            val key = mediaKey(row + 1)
+            compose.waitUntil(LOAD_TIMEOUT_MS) {
+                val indexOf = grid.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                indexOf(key) >= 0
+            }
+            grid.performScrollToKey(key)
+            compose.onNodeWithTag(key).assertIsDisplayed()
+        }
+        val indexOf = grid.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+        assertEquals(-1, indexOf(mediaKey(1)))
+        val count = session.pagers.get()
+        val surface = compose.onNodeWithTag("timeline-surface")
+        surface.performSemanticsAction(SemanticsActions.CustomActions) { actions -> actions.single().action() }
+        compose.waitForIdle()
+        assertEquals(count, session.pagers.get())
+        compose.onNodeWithTag(mediaKey(DEEP_ROW + 1)).assertIsDisplayed()
     }
 
     private fun startAndPinch() {
@@ -241,6 +259,9 @@ class RoomTimelineTest {
     ) : LibrarySession {
         override val access = MutableStateFlow<LibraryAccess>(available(1, AccessKind.FULL))
         val release = CompletableDeferred<Unit>()
+        val pagers =
+            java.util.concurrent.atomic
+                .AtomicInteger()
         val requested = AtomicReference<TimelinePosition?>()
 
         @Volatile
@@ -253,6 +274,7 @@ class RoomTimelineTest {
             anchor: () -> TimelinePosition?,
         ): Flow<PagingData<TimelineEntry>> =
             flow {
+                pagers.incrementAndGet()
                 requested.set(anchor())
                 epoch = access.scope.epoch
                 if (level == TimelineLevel.DAYS) release.await()
@@ -276,6 +298,8 @@ class RoomTimelineTest {
         const val FIRST_SELECTED_ROW = 3L
         const val FINGER_SPREAD = 0.33f
         const val INITIAL_GAP_DIVISOR = 16f
+        const val PAGE_STRIDE = 48
+        const val DEEP_ROW = 576
         const val FULL_SPREAD = 6f
 
         fun available(
@@ -311,3 +335,14 @@ private fun ComposeContentTestRule.visibleTile(label: String): SemanticsNodeInte
 }
 
 private const val LOAD_TIMEOUT_MS = 30_000L
+
+private fun mediaKey(row: Int) = "external:$row:v:1:IMAGE"
+
+private fun ComposeContentTestRule.assertTieOrder(
+    video: String,
+    photo: String,
+) {
+    val first = visibleTile(video).fetchSemanticsNode().boundsInRoot
+    val second = visibleTile(photo).fetchSemanticsNode().boundsInRoot
+    org.junit.Assert.assertTrue(first.top < second.top || (first.top == second.top && first.left < second.left))
+}

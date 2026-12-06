@@ -51,4 +51,6 @@
     <string name="info_pixels">%1$d px</string>
     <string name="info_bytes">%1$d bytes</string>
     <string name="info_close">Close photo information</string>
+    <string name="library_dense">Show five columns</string>
+    <string name="library_wide">Show three columns</string>
 </resources>
