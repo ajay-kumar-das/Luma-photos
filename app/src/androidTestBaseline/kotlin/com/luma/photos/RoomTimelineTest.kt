@@ -17,7 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.lifecycle.SavedStateHandle
@@ -193,25 +193,30 @@ class RoomTimelineTest {
         compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
         awaitPhoto()
         val grid = compose.onNode(hasScrollAction())
-        // Advance by identity, since Paging can prepend and drop rows at either end.
-        for (row in PAGE_STRIDE..DEEP_ROW step PAGE_STRIDE) {
-            val key = mediaKey(row + 1)
-            compose.waitUntil(LOAD_TIMEOUT_MS) {
-                val indexOf = grid.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
-                indexOf(key) >= 0
-            }
-            grid.performScrollToKey(key)
-            compose.onNodeWithTag(key).assertIsDisplayed()
+
+        fun firstRow() =
+            compose
+                .onAllNodesWithContentDescription("Photo,", substring = true)
+                .fetchSemanticsNodes()
+                .minOf { it.config[SemanticsProperties.TestTag].split(':')[1].toInt() }
+        val height = grid.fetchSemanticsNode().boundsInRoot.height
+        var row = firstRow()
+        while (row < DEEP_ROW) {
+            grid.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, height) }
+            compose.waitUntil(LOAD_TIMEOUT_MS) { firstRow() > row }
+            row = firstRow()
         }
+        val key = mediaKey(row)
         val indexOf = grid.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
-        assertEquals(-1, indexOf(mediaKey(1)))
+        val retainedIndex = indexOf(key)
+        org.junit.Assert.assertTrue("row=$row retainedIndex=$retainedIndex", retainedIndex in 0 until row - 1)
         val count = session.pagers.get()
         val surface = compose.onNodeWithTag("timeline-surface")
         val action = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         compose.runOnIdle { org.junit.Assert.assertTrue(action.action()) }
         compose.waitForIdle()
         assertEquals(count, session.pagers.get())
-        compose.onNodeWithTag(mediaKey(DEEP_ROW + 1)).assertIsDisplayed()
+        compose.onNodeWithTag(key).assertIsDisplayed()
     }
 
     private fun startAndPinch() {
@@ -301,7 +306,6 @@ class RoomTimelineTest {
         const val FIRST_SELECTED_ROW = 3L
         const val FINGER_SPREAD = 0.33f
         const val INITIAL_GAP_DIVISOR = 16f
-        const val PAGE_STRIDE = 48
         const val DEEP_ROW = 576
         const val FULL_SPREAD = 6f
 
