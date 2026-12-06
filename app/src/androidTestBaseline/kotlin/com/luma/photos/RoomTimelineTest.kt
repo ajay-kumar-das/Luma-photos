@@ -149,6 +149,11 @@ class RoomTimelineTest {
     }
 
     @Test
+    fun compactDateControlsRemainOperable() {
+        checkCompactDates(compose, session, zone)
+    }
+
+    @Test
     fun scrubDateAcrossThirtyThousandRows() {
         checkScrubDates(compose, session, zone)
     }

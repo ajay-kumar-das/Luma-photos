@@ -3,6 +3,8 @@ package com.luma.photos.data
 import android.util.Log
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteQuery
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.core.AccessKind
 import com.luma.photos.core.CatalogAccess
@@ -93,6 +95,7 @@ class ScrubCatalogTest {
                     it.moveToFirst()
                     assertEquals(30000, it.getInt(0))
                 }
+                explainDateSeeks(db)
                 val pages =
                     db.query("PRAGMA page_count").use {
                         it.moveToFirst()
@@ -114,5 +117,34 @@ class ScrubCatalogTest {
     private companion object {
         const val PREVIOUS = 3
         const val CURRENT = 4
+    }
+}
+
+private fun explainDateSeeks(db: SupportSQLiteDatabase) {
+    val inspector =
+        object : TimelineDao {
+            override suspend fun count(query: SupportSQLiteQuery): Int = error("Unexpected count")
+
+            override suspend fun rows(query: SupportSQLiteQuery): List<MediaRow> {
+                val explain =
+                    object : SupportSQLiteQuery by query {
+                        override val sql = "EXPLAIN QUERY PLAN ${query.sql}"
+                    }
+                val plan =
+                    db.query(explain).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("detail")))
+                        }
+                    }
+                Log.i("LumaCatalogBenchmark", plan.joinToString())
+                for (index in listOf("media_date_full", "media_date_selected")) {
+                    check(plan.any { "SEARCH" in it && index in it }) { plan }
+                }
+                return emptyList()
+            }
+        }
+    val view = CatalogView(CatalogAccess(AccessKind.FULL, AccessKind.SELECTED), setOf("external"), "grant")
+    runBlocking {
+        for (direction in Direction.entries) inspector.dateEdge(view, direction, 15000L)
     }
 }

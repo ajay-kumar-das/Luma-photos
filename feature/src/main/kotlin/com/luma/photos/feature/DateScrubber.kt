@@ -1,7 +1,9 @@
 package com.luma.photos.feature
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -85,7 +87,7 @@ private fun dateDialog(
             val range = (bounds as? Outcome.Ok)?.value
             val selected = day
             if (range != null && selected != null) {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     dateControls(range, selected) { value ->
                         pending = null
                         day = value
@@ -126,7 +128,7 @@ private fun dateControls(
                 stateDescription = label
             },
     )
-    Row {
+    FlowRow {
         TextButton(onClick = { select(day.minusDays(1)) }, enabled = day > range.first) {
             Text(stringResource(R.string.library_previous_day))
         }

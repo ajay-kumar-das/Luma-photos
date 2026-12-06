@@ -8,7 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,7 +111,7 @@ internal fun levelPicker(
 ) {
     Column {
         TimelineLevel.entries.chunked(2).forEach { levels ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 levels.forEach { candidate ->
                     FilterChip(selected = candidate == level, onClick = { select(candidate) }, label = {
                         Text(stringResource(candidate.label))
@@ -333,7 +333,7 @@ private fun timelineControls(
     level: TimelineLevel,
     items: androidx.paging.compose.LazyPagingItems<TimelineEntry>,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
         levelPicker(level) { nav.pick(it) }
         model.dates?.let { dates ->
             dateScrubber(dates, nav, model.viewportPosition) { position ->

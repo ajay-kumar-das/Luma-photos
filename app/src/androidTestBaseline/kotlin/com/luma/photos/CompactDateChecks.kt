@@ -1,0 +1,80 @@
+package com.luma.photos
+
+import android.os.ParcelFileDescriptor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.platform.app.InstrumentationRegistry
+import com.luma.photos.feature.LibraryViewModel
+import com.luma.photos.feature.libraryScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
+private const val WIDTH = 320
+private const val HEIGHT = 480
+private const val FONT_SCALE = 1.8f
+
+internal fun checkCompactDates(
+    compose: ComposeContentTestRule,
+    session: RoomTimelineTest.RoomSession,
+    zone: ZoneId,
+) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+
+    val previous = shell("wm size").substringAfter("Override size:", "reset").trim()
+    val context = instrumentation.targetContext
+    val density = context.resources.displayMetrics.density
+    try {
+        shell("wm size ${(WIDTH * density).roundToInt()}x${(HEIGHT * density).roundToInt()}")
+        compose.waitUntil { context.resources.configuration.screenWidthDp in WIDTH - 1..WIDTH + 1 }
+        val model = LibraryViewModel(session, SavedStateHandle())
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, FONT_SCALE)) {
+                libraryScreen(model, {}, {}, zone)
+            }
+        }
+        compose.checkDateActions()
+    } finally {
+        shell("wm size $previous")
+    }
+}
+
+private fun ComposeContentTestRule.checkDateActions() {
+    fun tap(label: String) = onNodeWithText(label).assertIsDisplayed().performTouchInput { click() }
+    tap("Jump to date")
+    val slider = onNodeWithContentDescription("Timeline date")
+    slider.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+    fun selected() = slider.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+    val initial = selected()
+    onNodeWithText("Previous day").performScrollTo()
+    tap("Previous day")
+    assertNotEquals(initial, selected())
+    onNodeWithText("Next day").performScrollTo()
+    tap("Next day")
+    assertEquals(initial, selected())
+    tap("Cancel")
+    slider.assertDoesNotExist()
+    tap("Jump to date")
+    androidx.test.espresso.Espresso.pressBack()
+    slider.assertDoesNotExist()
+    tap("Jump to date")
+    tap("Go to date")
+    waitUntil { runCatching { slider.fetchSemanticsNode() }.isFailure }
+}
