@@ -48,7 +48,9 @@ internal fun dateDialog(
     }
     val ticket = nav.ticket
     LaunchedEffect(source, ticket) {
+        android.util.Log.i("LumaDateTrace", "start bounds")
         val result = source.bounds(nav.access, nav.zone)
+        android.util.Log.i("LumaDateTrace", "bounds ok=${result is Outcome.Ok} current=${nav.current(ticket)}")
         if (!nav.current(ticket)) return@LaunchedEffect
         bounds = result
         day = (result as? Outcome.Ok)?.value?.initialDay(anchor, nav.zone)
@@ -74,6 +76,7 @@ internal fun dateDialog(
         text = {
             val range = (bounds as? Outcome.Ok)?.value
             val selected = day
+            android.util.Log.i("LumaDateTrace", "render range=${range != null} selected=${selected != null}")
             if (range != null && selected != null) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     dateControls(range, selected) { value ->
