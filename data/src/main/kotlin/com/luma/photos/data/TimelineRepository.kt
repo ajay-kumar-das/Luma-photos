@@ -53,16 +53,12 @@ class TimelineRepository(
     suspend fun dateBounds(
         view: CatalogView,
         zone: ZoneId,
-    ): com.luma.photos.core.ScrubDates? =
-        database.withTransaction {
-            val query = TimelineQuery(view)
-
-            fun first(direction: Direction) = query.page(direction, null, true, 1)
-            val oldest = dao.rows(first(Direction.NEWER)).firstOrNull() ?: return@withTransaction null
-            val newest = dao.rows(first(Direction.OLDER)).first()
-            com.luma.photos.core.ScrubDates
-                .from(oldest.capturedMs, newest.capturedMs, zone)
-        }
+    ) = database.withTransaction {
+        val oldest = dao.dateEdge(view, Direction.NEWER) ?: return@withTransaction null
+        val newest = dao.dateEdge(view, Direction.OLDER) ?: return@withTransaction null
+        com.luma.photos.core.ScrubDates
+            .from(oldest.capturedMs, newest.capturedMs, zone)
+    }
 
     suspend fun dateAnchor(
         view: CatalogView,
@@ -70,14 +66,8 @@ class TimelineRepository(
         zone: ZoneId,
     ): TimelinePosition? =
         database.withTransaction {
-            val query = TimelineQuery(view)
             val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-            val next =
-                dao
-                    .rows(query.edge(start, Direction.NEWER, true))
-                    .firstOrNull()
-                    ?.item()
-                    ?.position
+            val next = dao.dateEdge(view, Direction.NEWER, start)
             if (next != null &&
                 java.time.Instant
                     .ofEpochMilli(next.capturedMs)
@@ -86,13 +76,7 @@ class TimelineRepository(
             ) {
                 next
             } else {
-                val prior =
-                    dao
-                        .rows(query.edge(start, Direction.OLDER, false))
-                        .firstOrNull()
-                        ?.item()
-                        ?.position
-                nearestTimelinePosition(start, next, prior)
+                nearestTimelinePosition(start, next, dao.dateEdge(view, Direction.OLDER, start))
             }
         }
 

@@ -26,6 +26,8 @@ import com.luma.photos.core.Revision
             orders = [Index.Order.DESC, Index.Order.ASC, Index.Order.DESC],
         ),
         Index(value = ["volume", "kind"]),
+        Index(value = ["volume", "kind", "hidden", "capturedMs", "rowId"], name = "media_date_full"),
+        Index(value = ["volume", "kind", "hidden", "selection", "capturedMs", "rowId"], name = "media_date_selected"),
     ],
 )
 internal data class MediaRow(
@@ -50,7 +52,12 @@ internal data class MediaRow(
 }
 
 @Entity(tableName = "sync_checkpoint", primaryKeys = ["volume", "kind"])
-internal data class Checkpoint(val volume: String, val kind: Int, val version: String, val generation: Long?) {
+internal data class Checkpoint(
+    val volume: String,
+    val kind: Int,
+    val version: String,
+    val generation: Long?,
+) {
     fun snapshot() = ProviderSnapshot(version, generation)
 }
 
@@ -73,7 +80,7 @@ internal const val VIDEO_KIND = 1
 
 internal val MediaKind.code: Int get() = if (this == MediaKind.IMAGE) IMAGE_KIND else VIDEO_KIND
 
-private const val CATALOG_VERSION = 3
+private const val CATALOG_VERSION = 4
 
 @Database(
     entities = [MediaRow::class, Checkpoint::class, StagedRow::class],
@@ -97,16 +104,25 @@ abstract class CatalogDatabase : RoomDatabase() {
             }
 
         internal val migration2To3 =
-            object : Migration(2, CATALOG_VERSION) {
+            object : Migration(2, 3) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     // Version 2 could keep a full checkpoint after writing a selected scan.
                     db.execSQL("DELETE FROM sync_checkpoint")
                 }
             }
 
+        internal val migration3To4 =
+            object : Migration(3, CATALOG_VERSION) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE INDEX media_date_full ON media(volume,kind,hidden,capturedMs,rowId)")
+                    db.execSQL("CREATE INDEX media_date_selected ON media(volume,kind,hidden,selection,capturedMs,rowId)")
+                }
+            }
+
         fun open(context: Context): CatalogDatabase =
-            Room.databaseBuilder(context.applicationContext, CatalogDatabase::class.java, "media-catalog.db")
-                .addMigrations(migration1To2, migration2To3)
+            Room
+                .databaseBuilder(context.applicationContext, CatalogDatabase::class.java, "media-catalog.db")
+                .addMigrations(migration1To2, migration2To3, migration3To4)
                 .build()
     }
 }

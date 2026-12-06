@@ -57,10 +57,7 @@ private fun dateDialog(
         if (nav.current(ticket)) {
             bounds = result
             if (result is Outcome.Ok) {
-                val range = result.value
-                day = anchor
-                    ?.let { Instant.ofEpochMilli(it.capturedMs).atZone(nav.zone).toLocalDate() }
-                    ?.coerceIn(range.first, range.last) ?: range.last
+                day = result.value.initialDay(anchor, nav.zone)
             }
         }
     }
@@ -78,6 +75,12 @@ private fun dateDialog(
             }
         }
     }
+
+    fun choose(value: LocalDate) {
+        pending = null
+        failed = false
+        day = value
+    }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.library_jump_date)) },
@@ -86,11 +89,7 @@ private fun dateDialog(
             val selected = day
             if (range != null && selected != null) {
                 Column {
-                    dateControls(range, selected) {
-                        pending = null
-                        failed = false
-                        day = it
-                    }
+                    dateControls(range, selected, ::choose)
                     if (failed) Text(stringResource(R.string.library_date_unavailable))
                 }
             } else {
@@ -135,3 +134,8 @@ private fun dateControls(
         }
     }
 }
+
+private fun ScrubDates.initialDay(
+    anchor: TimelinePosition?,
+    zone: java.time.ZoneId,
+): LocalDate = anchor?.let { Instant.ofEpochMilli(it.capturedMs).atZone(zone).toLocalDate() }?.coerceIn(first, last) ?: last

@@ -399,7 +399,7 @@ class RoomTimelineTest {
 
         override val dates =
             object : com.luma.photos.feature.LibraryDateAccess {
-                private fun view(access: LibraryAccess.Available) = CatalogView(access.grants, setOf("external"), "selected")
+                private fun view(access: LibraryAccess.Available): CatalogView = CatalogView(access.grants, setOf("external"), "selected")
 
                 override suspend fun bounds(
                     access: LibraryAccess.Available,
