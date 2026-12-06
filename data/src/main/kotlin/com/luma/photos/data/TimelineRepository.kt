@@ -50,23 +50,48 @@ class TimelineRepository(
             }.flow.collect { send(it) }
         }.buffer(Channel.CONFLATED)
 
-    suspend fun dateBounds(view: CatalogView, zone: ZoneId): com.luma.photos.core.ScrubDates? = database.withTransaction {
-        val query = TimelineQuery(view)
-        fun first(direction: Direction) = query.page(direction, null, true, 1)
-        val oldest = dao.rows(first(Direction.NEWER)).firstOrNull() ?: return@withTransaction null
-        val newest = dao.rows(first(Direction.OLDER)).first()
-        com.luma.photos.core.ScrubDates.from(oldest.capturedMs, newest.capturedMs, zone)
-    }
+    suspend fun dateBounds(
+        view: CatalogView,
+        zone: ZoneId,
+    ): com.luma.photos.core.ScrubDates? =
+        database.withTransaction {
+            val query = TimelineQuery(view)
 
-    suspend fun dateAnchor(view: CatalogView, day: java.time.LocalDate, zone: ZoneId): TimelinePosition? =
+            fun first(direction: Direction) = query.page(direction, null, true, 1)
+            val oldest = dao.rows(first(Direction.NEWER)).firstOrNull() ?: return@withTransaction null
+            val newest = dao.rows(first(Direction.OLDER)).first()
+            com.luma.photos.core.ScrubDates
+                .from(oldest.capturedMs, newest.capturedMs, zone)
+        }
+
+    suspend fun dateAnchor(
+        view: CatalogView,
+        day: java.time.LocalDate,
+        zone: ZoneId,
+    ): TimelinePosition? =
         database.withTransaction {
             val query = TimelineQuery(view)
             val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-            val next = dao.rows(query.edge(start, Direction.NEWER, true)).firstOrNull()?.item()?.position
-            if (next != null && java.time.Instant.ofEpochMilli(next.capturedMs).atZone(zone).toLocalDate() == day) {
+            val next =
+                dao
+                    .rows(query.edge(start, Direction.NEWER, true))
+                    .firstOrNull()
+                    ?.item()
+                    ?.position
+            if (next != null &&
+                java.time.Instant
+                    .ofEpochMilli(next.capturedMs)
+                    .atZone(zone)
+                    .toLocalDate() == day
+            ) {
                 next
             } else {
-                val prior = dao.rows(query.edge(start, Direction.OLDER, false)).firstOrNull()?.item()?.position
+                val prior =
+                    dao
+                        .rows(query.edge(start, Direction.OLDER, false))
+                        .firstOrNull()
+                        ?.item()
+                        ?.position
                 nearestTimelinePosition(start, next, prior)
             }
         }

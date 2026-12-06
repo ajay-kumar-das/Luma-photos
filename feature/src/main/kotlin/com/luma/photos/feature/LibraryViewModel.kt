@@ -41,8 +41,16 @@ sealed interface LibraryAccess {
 }
 
 interface LibraryDateAccess {
-    suspend fun bounds(access: LibraryAccess.Available, zone: ZoneId): Outcome<com.luma.photos.core.ScrubDates>
-    suspend fun resolve(access: LibraryAccess.Available, day: java.time.LocalDate, zone: ZoneId): Outcome<TimelinePosition>
+    suspend fun bounds(
+        access: LibraryAccess.Available,
+        zone: ZoneId,
+    ): Outcome<com.luma.photos.core.ScrubDates>
+
+    suspend fun resolve(
+        access: LibraryAccess.Available,
+        day: java.time.LocalDate,
+        zone: ZoneId,
+    ): Outcome<TimelinePosition>
 }
 
 interface LibrarySession {

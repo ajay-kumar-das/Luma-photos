@@ -145,15 +145,7 @@ private fun timelineBrowser(
         }
     BackHandler(enabled = nav.history.isNotEmpty(), onBack = nav::back)
     val items = key(level) { remember { model.timeline(access, level, zone) }.collectAsLazyPagingItems() }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        levelPicker(level) { nav.pick(it) }
-        model.dates?.let { dates ->
-            dateScrubber(dates, nav, model.viewportPosition) { position ->
-                nav.seek(position)
-                items.refresh()
-            }
-        }
-    }
+    timelineControls(model, nav, level, items)
     val grid = key(level) { rememberLazyGridState() }
     var focus by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableStateOf(1f) }
@@ -333,3 +325,21 @@ private fun libraryStatus(
 }
 
 private const val GROUP_CELL_DP = 140
+
+@Composable
+private fun timelineControls(
+    model: LibraryViewModel,
+    nav: TimelineNavigation,
+    level: TimelineLevel,
+    items: androidx.paging.compose.LazyPagingItems<TimelineEntry>,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        levelPicker(level) { nav.pick(it) }
+        model.dates?.let { dates ->
+            dateScrubber(dates, nav, model.viewportPosition) { position ->
+                nav.seek(position)
+                items.refresh()
+            }
+        }
+    }
+}

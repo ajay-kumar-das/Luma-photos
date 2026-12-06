@@ -20,12 +20,12 @@ import androidx.compose.ui.semantics.stateDescription
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ScrubDates
 import com.luma.photos.core.TimelinePosition
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 
 @Composable
 internal fun dateScrubber(
@@ -36,7 +36,17 @@ internal fun dateScrubber(
 ) {
     var open by remember(nav, nav.ticket) { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text(stringResource(R.string.library_jump_date)) }
-    if (!open) return
+    if (open) dateDialog(source, nav, anchor, { open = false }, jump)
+}
+
+@Composable
+private fun dateDialog(
+    source: LibraryDateAccess,
+    nav: TimelineNavigation,
+    anchor: TimelinePosition?,
+    close: () -> Unit,
+    jump: (TimelinePosition) -> Unit,
+) {
     var bounds by remember { mutableStateOf<Outcome<ScrubDates>?>(null) }
     var day by remember { mutableStateOf<LocalDate?>(null) }
     var pending by remember { mutableStateOf<LocalDate?>(null) }
@@ -48,7 +58,8 @@ internal fun dateScrubber(
             bounds = result
             if (result is Outcome.Ok) {
                 val range = result.value
-                day = anchor?.let { Instant.ofEpochMilli(it.capturedMs).atZone(nav.zone).toLocalDate() }
+                day = anchor
+                    ?.let { Instant.ofEpochMilli(it.capturedMs).atZone(nav.zone).toLocalDate() }
                     ?.coerceIn(range.first, range.last) ?: range.last
             }
         }
@@ -57,9 +68,9 @@ internal fun dateScrubber(
         val chosen = pending ?: return@LaunchedEffect
         val result = source.resolve(nav.access, chosen, nav.zone)
         currentCoroutineContext().ensureActive()
-        if (open && pending == chosen && nav.current(ticket)) {
+        if (pending == chosen && nav.current(ticket)) {
             if (result is Outcome.Ok) {
-                open = false
+                close()
                 jump(result.value)
             } else {
                 failed = true
@@ -68,7 +79,7 @@ internal fun dateScrubber(
         }
     }
     AlertDialog(
-        onDismissRequest = { open = false },
+        onDismissRequest = close,
         title = { Text(stringResource(R.string.library_jump_date)) },
         text = {
             val range = (bounds as? Outcome.Ok)?.value
@@ -83,7 +94,8 @@ internal fun dateScrubber(
                     if (failed) Text(stringResource(R.string.library_date_unavailable))
                 }
             } else {
-                Text(stringResource(if (bounds == null) R.string.library_loading else R.string.library_date_unavailable))
+                val status = if (bounds == null) R.string.library_loading else R.string.library_date_unavailable
+                Text(stringResource(status))
             }
         },
         confirmButton = {
@@ -91,12 +103,16 @@ internal fun dateScrubber(
                 Text(stringResource(R.string.library_go_date))
             }
         },
-        dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.library_cancel_date)) } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.library_cancel_date)) } },
     )
 }
 
 @Composable
-private fun dateControls(range: ScrubDates, day: LocalDate, select: (LocalDate) -> Unit) {
+private fun dateControls(
+    range: ScrubDates,
+    day: LocalDate,
+    select: (LocalDate) -> Unit,
+) {
     val label = remember(day) { day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)) }
     val description = stringResource(R.string.library_scrub_date)
     Text(label)
@@ -104,7 +120,11 @@ private fun dateControls(range: ScrubDates, day: LocalDate, select: (LocalDate) 
         value = range.fraction(day),
         onValueChange = { select(range.day(it)) },
         enabled = range.first != range.last,
-        modifier = Modifier.semantics { contentDescription = description; stateDescription = label },
+        modifier =
+            Modifier.semantics {
+                contentDescription = description
+                stateDescription = label
+            },
     )
     Row {
         TextButton(onClick = { select(day.minusDays(1)) }, enabled = day > range.first) {

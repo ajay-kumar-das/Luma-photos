@@ -64,9 +64,9 @@ class RoomTimelineTest {
     @get:Rule
     val compose = createComposeRule()
     private lateinit var database: CatalogDatabase
-    private lateinit var session: RoomSession
+    internal lateinit var session: RoomSession
     private val zone = ZoneId.of("UTC")
-    private val activeZone = androidx.compose.runtime.mutableStateOf(zone)
+    internal val activeZone = androidx.compose.runtime.mutableStateOf(zone)
 
     @Before
     fun seedCatalog() {
@@ -143,6 +143,11 @@ class RoomTimelineTest {
         compose.visibleTile(chosen)
         compose.onNodeWithContentDescription("Mar 15, 2024, 2 items").assertDoesNotExist()
         assertEquals(afterInput, session.restartAnchor.get())
+    }
+
+    @Test
+    fun scrubDateAcrossThirtyThousandRows() {
+        checkScrubDates(compose, session, zone)
     }
 
     @Test
@@ -326,33 +331,6 @@ class RoomTimelineTest {
         Log.i("LumaCatalogBenchmark", result)
     }
 
-    private fun startAndPinch(): Float {
-        val model = LibraryViewModel(session, SavedStateHandle())
-        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, activeZone.value) } }
-        compose.awaitPhoto()
-        val target = compose.onAllNodesWithContentDescription("Photo,", substring = true)[1]
-        val bounds = target.fetchSemanticsNode().boundsInRoot
-        target.performTouchInput {
-            val origin = Offset(center.x, height * FOCAL_FRACTION)
-            val spread = Offset(width * FINGER_SPREAD, 0f)
-            pinch(
-                start0 = origin - spread,
-                end0 = origin - spread / 2f,
-                start1 = origin + spread,
-                end1 = origin + spread / 2f,
-            )
-        }
-        compose.onNodeWithText("Days").assertIsSelected()
-        compose.onNodeWithText("Loading media…").assertIsDisplayed()
-        compose.waitUntil(LOAD_TIMEOUT_MS) {
-            session.requested
-                .get()
-                ?.id
-                ?.rowId == 2L
-        }
-        return bounds.top + bounds.height * FOCAL_FRACTION
-    }
-
     internal class RoomSession(
         private val repository: TimelineRepository,
     ) : LibrarySession {
@@ -414,6 +392,36 @@ class RoomTimelineTest {
 
         override fun refresh(hide: Boolean) = Unit
 
+        val boundsReads = AtomicInteger()
+        val dateReads = AtomicInteger()
+        val dateGate = CompletableDeferred<Unit>()
+        var holdDate = false
+
+        override val dates =
+            object : com.luma.photos.feature.LibraryDateAccess {
+                private fun view(access: LibraryAccess.Available) = CatalogView(access.grants, setOf("external"), "selected")
+
+                override suspend fun bounds(
+                    access: LibraryAccess.Available,
+                    zone: ZoneId,
+                ): Outcome<com.luma.photos.core.ScrubDates> {
+                    boundsReads.incrementAndGet()
+                    val span = repository.dateBounds(view(access), zone)
+                    return span?.let { Outcome.Ok(it) } ?: Outcome.Error(Failure.MISSING)
+                }
+
+                override suspend fun resolve(
+                    access: LibraryAccess.Available,
+                    day: java.time.LocalDate,
+                    zone: ZoneId,
+                ): Outcome<TimelinePosition> {
+                    dateReads.incrementAndGet()
+                    val row = repository.dateAnchor(view(access), day, zone)
+                    if (holdDate) dateGate.await()
+                    return row?.let { Outcome.Ok(it) } ?: Outcome.Error(Failure.MISSING)
+                }
+            }
+
         override val prefetchEnabled = MutableStateFlow(false)
 
         override suspend fun load(
@@ -425,7 +433,7 @@ class RoomTimelineTest {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val FOCAL_FRACTION = 0.72f
         const val FIRST_SELECTED_ROW = 3L
         const val FINGER_SPREAD = 0.33f
@@ -525,4 +533,31 @@ private fun ComposeContentTestRule.awaitPhoto() {
     this.waitUntil(LOAD_TIMEOUT_MS) {
         this.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().size >= 2
     }
+}
+
+private fun RoomTimelineTest.startAndPinch(): Float {
+    val model = LibraryViewModel(session, SavedStateHandle())
+    compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, activeZone.value) } }
+    compose.awaitPhoto()
+    val target = compose.onAllNodesWithContentDescription("Photo,", substring = true)[1]
+    val bounds = target.fetchSemanticsNode().boundsInRoot
+    target.performTouchInput {
+        val origin = Offset(center.x, height * RoomTimelineTest.FOCAL_FRACTION)
+        val spread = Offset(width * RoomTimelineTest.FINGER_SPREAD, 0f)
+        pinch(
+            start0 = origin - spread,
+            end0 = origin - spread / 2f,
+            start1 = origin + spread,
+            end1 = origin + spread / 2f,
+        )
+    }
+    compose.onNodeWithText("Days").assertIsSelected()
+    compose.onNodeWithText("Loading media…").assertIsDisplayed()
+    compose.waitUntil(LOAD_TIMEOUT_MS) {
+        session.requested
+            .get()
+            ?.id
+            ?.rowId == 2L
+    }
+    return bounds.top + bounds.height * RoomTimelineTest.FOCAL_FRACTION
 }
