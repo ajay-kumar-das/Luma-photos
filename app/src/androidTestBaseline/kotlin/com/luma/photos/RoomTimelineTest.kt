@@ -68,7 +68,7 @@ class RoomTimelineTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         database = Room.inMemoryDatabaseBuilder(context, CatalogDatabase::class.java).build()
         val start = Instant.parse("2024-03-15T12:00:00Z").toEpochMilli()
-        // Rows 1 and 2 share a day. Each older day has 100 photos. Only rows 3+ are selected.
+        // Rows 1 and 2 share a day. Each older day has 20 photos. Only rows 3+ are selected.
         database.openHelper.writableDatabase.execSQL(
             """
             WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM ids WHERE i < 30000)
@@ -93,8 +93,10 @@ class RoomTimelineTest {
 
     @Test
     fun delayedGroupedRefreshPreservesNonRepresentativeFocalIdentity() {
-        startAndPinch()
+        val focal = startAndPinch()
         session.release.complete(Unit)
+        val group = compose.visibleTile("Mar 15, 2024, 2 items").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(kotlin.math.abs(group.top + group.height * FOCAL_FRACTION - focal) <= group.height)
         assertFirstGroup("Mar 15, 2024, 2 items")
         compose.onNodeWithText("All Photos").performClick()
         awaitPhoto()
@@ -151,6 +153,11 @@ class RoomTimelineTest {
         val before = compose.visibleTile(year).fetchSemanticsNode().boundsInRoot
         compose.visibleTile(year).performClick()
         compose.visibleTile(month).performClick()
+        compose.visibleTile(day).performTouchInput {
+            down(0, center - Offset(2f, 0f))
+            down(1, center + Offset(2f, 0f))
+            cancel()
+        }
         compose.visibleTile(day).performClick()
         compose.assertTieOrder(video, photo)
         for (label in listOf(day, month, year)) {
@@ -164,7 +171,6 @@ class RoomTimelineTest {
     fun maintainedPinchCrossesMultipleStopsAndReversesBeforeLift() {
         val native = TimelineJpeg()
         session.fixture = native
-        session.release.complete(Unit)
         val model = LibraryViewModel(session, SavedStateHandle())
         model.setLevel(TimelineLevel.YEARS)
         compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
@@ -199,6 +205,13 @@ class RoomTimelineTest {
         }
         compose.onNodeWithText("All Photos").assertIsSelected()
         surface.performTouchInput {
+            updatePointerTo(0, origin - gap * NEAR_TERMINAL)
+            updatePointerTo(1, origin + gap * NEAR_TERMINAL)
+            move()
+        }
+        val terminal = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        assertEquals("Show five columns", terminal.label)
+        surface.performTouchInput {
             updatePointerTo(0, origin - gap)
             updatePointerTo(1, origin + gap)
             move()
@@ -207,12 +220,39 @@ class RoomTimelineTest {
         }
         compose.onNodeWithText("Years").assertIsSelected()
         compose.visibleTile("2024,")
+        surface.performTouchInput {
+            down(0, origin - gap)
+            down(1, origin + gap)
+            updatePointerTo(0, origin - gap * MONTH_SPAN)
+            updatePointerTo(1, origin + gap * MONTH_SPAN)
+            move()
+        }
+        compose.onNodeWithText("Months").assertIsSelected()
+        surface.performTouchInput {
+            updatePointerTo(0, origin - gap * DAY_SPAN)
+            updatePointerTo(1, origin + gap * DAY_SPAN)
+            move()
+        }
+        compose.onNodeWithText("Loading media…").assertIsDisplayed()
+        surface.performTouchInput {
+            updatePointerTo(0, origin - gap * MONTH_SPAN)
+            updatePointerTo(1, origin + gap * MONTH_SPAN)
+            move()
+            up(1)
+            up(0)
+        }
+        session.release.complete(Unit)
+        compose.visibleTile("March 2024,")
+        compose.onNodeWithText("Months").assertIsSelected()
     }
 
     @Test
     fun deepAfterPageDropsChangesDensityWithoutOpeningAnotherPager() {
-        val model = LibraryViewModel(session, SavedStateHandle())
-        compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
+        val saved = SavedStateHandle()
+        val model = androidx.compose.runtime.mutableStateOf(LibraryViewModel(session, saved))
+        compose.setContent {
+            androidx.compose.runtime.key(model.value) { MaterialTheme { libraryScreen(model.value, {}, {}, zone) } }
+        }
         awaitPhoto()
         val grid = compose.onNode(hasScrollAction())
 
@@ -239,21 +279,27 @@ class RoomTimelineTest {
         compose.waitForIdle()
         assertEquals(count, session.pagers.get())
         compose.onNodeWithTag(key).assertIsDisplayed()
+        compose.runOnIdle { model.value = LibraryViewModel(session, saved) }
+        val restored = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
+        assertEquals("Show three columns", restored.label)
         val result = "30000 rows: density switch at row=$row retainedIndex=$retainedIndex pagers=$count"
         Log.i("LumaCatalogBenchmark", result)
     }
 
-    private fun startAndPinch() {
+    private fun startAndPinch(): Float {
         val model = LibraryViewModel(session, SavedStateHandle())
         compose.setContent { MaterialTheme { libraryScreen(model, {}, {}, zone) } }
         awaitPhoto()
-        compose.onAllNodesWithContentDescription("Photo,", substring = true)[1].performTouchInput {
+        val target = compose.onAllNodesWithContentDescription("Photo,", substring = true)[1]
+        val bounds = target.fetchSemanticsNode().boundsInRoot
+        target.performTouchInput {
+            val origin = Offset(center.x, height * FOCAL_FRACTION)
             val spread = Offset(width * FINGER_SPREAD, 0f)
             pinch(
-                start0 = center - spread,
-                end0 = center - spread / 2f,
-                start1 = center + spread,
-                end1 = center + spread / 2f,
+                start0 = origin - spread,
+                end0 = origin - spread / 2f,
+                start1 = origin + spread,
+                end1 = origin + spread / 2f,
             )
         }
         compose.onNodeWithText("Days").assertIsSelected()
@@ -264,6 +310,7 @@ class RoomTimelineTest {
                 ?.id
                 ?.rowId == 2L
         }
+        return bounds.top + bounds.height * FOCAL_FRACTION
     }
 
     private fun awaitPhoto() {
@@ -330,11 +377,15 @@ class RoomTimelineTest {
     }
 
     private companion object {
+        const val FOCAL_FRACTION = 0.72f
         const val FIRST_SELECTED_ROW = 3L
         const val FINGER_SPREAD = 0.33f
         const val INITIAL_GAP_DIVISOR = 16f
         const val DEEP_ROW = 576
-        const val FULL_SPREAD = 6f
+        const val FULL_SPREAD = 10f
+        const val NEAR_TERMINAL = 4.2f
+        const val MONTH_SPAN = 1.5f
+        const val DAY_SPAN = 2.2f
         const val PREVIEW_FRAMES = 8
         const val PREVIEW_INCREMENT = 0.02f
 

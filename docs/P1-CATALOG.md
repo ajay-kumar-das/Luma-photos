@@ -70,3 +70,5 @@ The Library owns one active Room-backed timeline pager. Years, Months and Days q
 Two fingers capture a rendered key above the replaceable grid. Span changes drive a presentation-layer scale between level thresholds. A held gesture can reverse. Grid measurement and thumbnail target sizes change at stops. A change of grants or zone disposes this gesture owner. Room resolves a missing anchor to the nearest authorized timestamp. At a catalog boundary the grid clamps placement to the available rows.
 
 Physical 60/120 Hz frame times, CPU, memory and energy still require controlled release runs on generated media under issue #8.
+
+The saved presentation state includes the last committed All Photos density. Period Back history belongs to the current foreground ViewModel, grant scope and calendar zone. Configuration recreation may reuse that history while authorization is unchanged. A new ViewModel starts with an empty Back history and re-resolves its saved viewport against authorized rows. Denial, a failed access check or a different scope or zone discards the old browser history.

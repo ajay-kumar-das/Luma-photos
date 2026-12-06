@@ -74,6 +74,9 @@ fun libraryScreen(
 ) {
     val access by viewModel.access.collectAsStateWithLifecycle()
     val level by viewModel.level.collectAsStateWithLifecycle()
+    LaunchedEffect(access) {
+        if (access == LibraryAccess.Denied || access is LibraryAccess.Failed) viewModel.browser = null
+    }
     val photo by viewModel.photo.collectAsStateWithLifecycle()
     photo?.let { ref ->
         photoViewer(ref, access, viewModel.previews, viewModel.photoInfo) { viewModel.selectPhoto(null) }
