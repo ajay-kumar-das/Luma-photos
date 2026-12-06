@@ -84,7 +84,14 @@ internal class CatalogPagingSource(
                     val key = params.key?.let { if (refresh) resolveAnchor(it) else it }
                     if (level == TimelineLevel.ALL_PHOTOS) {
                         dao.rows(query.page(direction, key?.let(::TimelineBound), refresh, params.loadSize))
-                            .map { TimelineEntry(it.item()) }
+                            .mapIndexed { index, row ->
+                                val resolution = if (index == 0 && refresh && params.key != null && key != null) {
+                                    TimelineAnchorResolution(requireNotNull(params.key), key)
+                                } else {
+                                    null
+                                }
+                                TimelineEntry(row.item(), anchorResolution = resolution)
+                            }
                     } else {
                         groups(key, direction, refresh, params.loadSize, params.key.takeIf { refresh })
                     }

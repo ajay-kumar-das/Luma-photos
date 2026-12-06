@@ -99,6 +99,15 @@ class LibraryViewModel(
         savedState["offset"] = offset
     }
 
+    internal fun jumpTo(position: TimelinePosition?, fraction: Float) {
+        anchor = position
+        savedState["anchor"] = position?.toBundle()
+        offset = fraction
+        savedState["offset"] = fraction
+    }
+
+    internal fun viewportPosition(): TimelinePosition? = anchor
+
     fun viewportFraction(): Float = offset
 
     fun timeline(

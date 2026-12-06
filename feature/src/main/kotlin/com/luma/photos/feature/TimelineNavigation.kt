@@ -1,0 +1,55 @@
+package com.luma.photos.feature
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
+import com.luma.photos.core.TimelineEntry
+import com.luma.photos.core.TimelineLevel
+import com.luma.photos.core.TimelinePosition
+
+internal const val LAST_STOP = 4
+
+internal data class TimelineTarget(val position: TimelinePosition, val y: Int) {
+    fun matches(entry: TimelineEntry): Boolean =
+        entry.media.position == position || entry.anchorResolution?.requested == position ||
+            entry.range?.let { position.capturedMs in it.startMs until it.endExclusiveMs } == true
+}
+
+internal data class TimelineReturn(val stop: Int, val position: TimelinePosition?, val fraction: Float)
+
+internal class TimelineNavigation(private val model: LibraryViewModel) {
+    var stop by mutableIntStateOf(if (model.level.value == TimelineLevel.ALL_PHOTOS) LAST_STOP else model.level.value.ordinal)
+        private set
+    var ticket by mutableIntStateOf(0)
+        private set
+    var target: TimelineTarget? = null
+        private set
+    val history = mutableStateListOf<TimelineReturn>()
+
+    fun pick(level: TimelineLevel) {
+        history.clear()
+        move(if (level == TimelineLevel.ALL_PHOTOS) LAST_STOP else level.ordinal, model.viewportPosition()?.let { TimelineTarget(it, 0) })
+    }
+
+    fun drill(entry: TimelineEntry) {
+        if (stop >= TimelineLevel.ALL_PHOTOS.ordinal) return
+        history.add(TimelineReturn(stop, model.viewportPosition(), model.viewportFraction()))
+        move(stop + 1, TimelineTarget(entry.media.position, 0))
+    }
+
+    fun back() {
+        val previous = history.removeAt(history.lastIndex)
+        move(previous.stop, null)
+        model.jumpTo(previous.position, previous.fraction)
+    }
+
+    fun move(next: Int, focus: TimelineTarget?) {
+        if (next == stop) return
+        target = focus
+        if (focus != null) model.jumpTo(focus.position, 0f)
+        stop = next
+        ticket++
+        model.setLevel(TimelineLevel.entries[next.coerceAtMost(TimelineLevel.ALL_PHOTOS.ordinal)])
+    }
+}
