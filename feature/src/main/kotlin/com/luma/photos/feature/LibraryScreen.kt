@@ -1,6 +1,7 @@
 package com.luma.photos.feature
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
@@ -26,42 +26,42 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
-import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
-import com.luma.photos.core.AccessScope
 import com.luma.photos.core.MediaKind
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.ThumbnailSize
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlin.math.roundToInt
 
 @Composable
 fun libraryScreen(
@@ -73,6 +73,9 @@ fun libraryScreen(
 ) {
     val access by viewModel.access.collectAsStateWithLifecycle()
     val level by viewModel.level.collectAsStateWithLifecycle()
+    LaunchedEffect(access) {
+        if (access == LibraryAccess.Denied || access is LibraryAccess.Failed) viewModel.browser = null
+    }
     val photo by viewModel.photo.collectAsStateWithLifecycle()
     photo?.let { ref ->
         photoViewer(ref, access, viewModel.previews, viewModel.photoInfo) { viewModel.selectPhoto(null) }
@@ -95,8 +98,7 @@ fun libraryScreen(
                 if (state.grants.selected || state.grants.images != state.grants.videos) {
                     Button(onClick = requestPermissions) { Text(stringResource(R.string.library_manage)) }
                 }
-                levelPicker(level, viewModel::setLevel)
-                key(state.scope.epoch, level, zone) { timelineGrid(viewModel, state, level, zone) }
+                key(state, zone) { timelineBrowser(viewModel, state, level, zone) }
             }
         }
     }
@@ -130,17 +132,75 @@ private val TimelineLevel.label: Int
         }
 
 @Composable
-private fun timelineGrid(
-    viewModel: LibraryViewModel,
+private fun timelineBrowser(
+    model: LibraryViewModel,
     access: LibraryAccess.Available,
     level: TimelineLevel,
     zone: ZoneId,
 ) {
-    val timeline = remember { viewModel.timeline(access, level, zone) }
-    val items = timeline.collectAsLazyPagingItems()
-    val grid = rememberLazyGridState()
-    rememberViewport(viewModel, grid, items)
-    prefetchTimeline(viewModel, grid, items, access.scope)
+    val nav =
+        remember {
+            model.browser?.takeIf { it.access == access && it.zone == zone }
+                ?: TimelineNavigation(model, access, zone).also { model.browser = it }
+        }
+    levelPicker(level) { nav.pick(it) }
+    BackHandler(enabled = nav.history.isNotEmpty(), onBack = nav::back)
+    val items = key(level) { remember { model.timeline(access, level, zone) }.collectAsLazyPagingItems() }
+    val grid = key(level) { rememberLazyGridState() }
+    var focus by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember { mutableStateOf(1f) }
+    val page = TimelinePage(grid, items, level, zone, access.scope)
+    var motion by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val systemScale = coroutineContext[MotionDurationScale]
+        androidx.compose.runtime
+            .snapshotFlow { systemScale?.scaleFactor != 0f }
+            .collect { motion = it }
+    }
+    val densityLabel = stringResource(if (nav.stop == LAST_STOP) R.string.library_dense else R.string.library_wide)
+    val densityAction =
+        Modifier.semantics {
+            if (level == TimelineLevel.ALL_PHOTOS) {
+                customActions = listOf(CustomAccessibilityAction(densityLabel, nav::density))
+            }
+        }
+    val resolve by rememberUpdatedState<(Offset) -> TimelineTarget?> { page.hit(it, model.viewportPosition) }
+    val surface = Modifier.fillMaxSize().testTag("timeline-surface").then(densityAction)
+    Box(
+        surface.timelinePinch(nav, { resolve(it) }) { point, factor ->
+            focus = point
+            scale = if (motion) factor else 1f
+        },
+    ) {
+        key(level) {
+            timelineGrid(
+                model,
+                page,
+                nav,
+                Modifier.graphicsLayer {
+                    transformOrigin =
+                        TransformOrigin(
+                            focus.x / size.width.coerceAtLeast(1f),
+                            focus.y / size.height.coerceAtLeast(1f),
+                        )
+                    scaleX = scale
+                    scaleY = scale
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun timelineGrid(
+    viewModel: LibraryViewModel,
+    page: TimelinePage,
+    nav: TimelineNavigation,
+    modifier: Modifier,
+) {
+    val (grid, items, level) = page
+    rememberViewport(viewModel, page, nav)
+    prefetchTimeline(viewModel, grid, items, page.scope)
 
     when {
         items.loadState.refresh is LoadState.Loading && items.itemCount == 0 ->
@@ -150,16 +210,25 @@ private fun timelineGrid(
         items.itemCount == 0 -> libraryStatus(R.string.library_empty)
         else ->
             LazyVerticalGrid(
+                modifier = modifier,
                 columns =
-                    GridCells.Adaptive(
-                        if (level == TimelineLevel.ALL_PHOTOS) PHOTO_CELL_DP.dp else GROUP_CELL_DP.dp,
-                    ),
+                    if (level == TimelineLevel.ALL_PHOTOS) {
+                        GridCells.Fixed(if (nav.stop == LAST_STOP) WIDE_COLUMNS else DENSE_COLUMNS)
+                    } else {
+                        GridCells.Adaptive(GROUP_CELL_DP.dp)
+                    },
                 state = grid,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(items.itemCount, key = items.itemKey { it.stableKey }) { index ->
-                    items[index]?.let { entry -> timelineTile(entry, access.scope, level, zone, viewModel) }
+                val snapshot = items.itemSnapshotList
+                // A layout may still ask for keys from its previous interval after Paging drops a page.
+                items(snapshot.size, key = { index -> snapshot[index]?.stableKey ?: index }) { index ->
+                    if (items.itemSnapshotList.getOrNull(index)?.stableKey == snapshot[index]?.stableKey) {
+                        items[index]?.let { entry ->
+                            timelineTile(entry, page, viewModel) { nav.drill(entry, page.top()) }
+                        }
+                    }
                 }
                 if (items.loadState.append is LoadState.Error || items.loadState.prepend is LoadState.Error) {
                     item { Button(onClick = items::retry) { Text(stringResource(R.string.library_retry)) } }
@@ -169,35 +238,13 @@ private fun timelineGrid(
 }
 
 @Composable
-private fun rememberViewport(
-    viewModel: LibraryViewModel,
-    grid: LazyGridState,
-    items: LazyPagingItems<TimelineEntry>,
-) {
-    val restoreFraction = remember { viewModel.viewportFraction() }
-    val latestItems by rememberUpdatedState(items)
-    LaunchedEffect(grid) {
-        val first = snapshotFlow { grid.layoutInfo.visibleItemsInfo.firstOrNull() }.filterNotNull().first()
-        if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 && restoreFraction > 0) {
-            grid.scrollToItem(0, (restoreFraction * first.size.height).roundToInt())
-        }
-        snapshotFlow {
-            val index = grid.firstVisibleItemIndex
-            val height = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.height ?: 0
-            val entry = latestItems.itemSnapshotList.getOrNull(index)
-            if (height == 0 || entry == null) null else entry to grid.firstVisibleItemScrollOffset.toFloat() / height
-        }.filterNotNull().collect { (entry, fraction) -> viewModel.rememberViewport(entry, fraction) }
-    }
-}
-
-@Composable
 private fun timelineTile(
     entry: TimelineEntry,
-    scope: AccessScope,
-    level: TimelineLevel,
-    zone: ZoneId,
+    page: TimelinePage,
     viewModel: LibraryViewModel,
+    drill: () -> Unit,
 ) {
+    val scope = page.scope
     val item = entry.media.summary
     var side by remember { mutableIntStateOf(0) }
     val bitmap by key(item.ref, scope, side) {
@@ -208,7 +255,7 @@ private fun timelineTile(
             value = (result as? Outcome.Ok)?.value
         }
     }
-    val caption = remember(entry, level, zone) { formatDate(entry, level, zone) }
+    val caption = remember(entry, page.level, page.zone) { formatDate(entry, page.level, page.zone) }
     val description =
         when {
             entry.range != null -> pluralStringResource(R.plurals.library_group, entry.count, caption, entry.count)
@@ -216,14 +263,21 @@ private fun timelineTile(
             else -> stringResource(R.string.library_photo, caption)
         }
     val open =
-        if (entry.range == null && item.kind == MediaKind.IMAGE) {
-            Modifier.clickable { viewModel.selectPhoto(item.ref) }
+        if (entry.range != null) {
+            Modifier.clickable(onClick = drill)
+        } else if (item.kind == MediaKind.IMAGE) {
+            Modifier.clickable {
+                page.top()?.let { (top, fraction) -> viewModel.rememberViewport(top, fraction) }
+                viewModel.selectPhoto(item.ref)
+            }
         } else {
             Modifier
         }
     Column(open.testTag(entry.stableKey).semantics(mergeDescendants = true) { contentDescription = description }) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(1f)
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
                 .onSizeChanged { side = previewSide(it.width) }
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
@@ -231,8 +285,10 @@ private fun timelineTile(
             if (item.kind == MediaKind.VIDEO) {
                 Text(
                     stringResource(R.string.library_video_mark),
-                    Modifier.align(Alignment.BottomEnd)
-                        .background(MaterialTheme.colorScheme.surface).padding(horizontal = 4.dp),
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 4.dp),
                 )
             }
         }
@@ -268,5 +324,4 @@ private fun libraryStatus(
     }
 }
 
-private const val PHOTO_CELL_DP = 96
 private const val GROUP_CELL_DP = 140

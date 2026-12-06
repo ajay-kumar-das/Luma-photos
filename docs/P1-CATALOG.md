@@ -62,3 +62,13 @@ Future album membership can reference the composite identity in a separate Room 
 ## Verification
 
 The existing CI jobs retain architecture, static analysis, Kotlin coverage and release APK checks. Phase 1 adds API 29 and API 34 Android jobs for Room, migrations, real provider access, recovery, synthetic scale and Compose semantics. The synthetic harness generates 30K, 50K and 100K rows in bounded batches and reports committed database bytes, scan throughput, deep-page P95 and day-page latency. It times the initial import, unchanged refresh and single-row delta separately. The delta includes the authoritative ID sweep. The 50K workload also compares 128, 256 and 512 row batches. Deep loads compare 80 and 120 items. A sustained scroll verifies contiguous keys and dropped distant pages. Throughput excludes actual device media I/O. Physical resource and device behavior validation remain tracked in [issue #8](https://github.com/ajay-kumar-das/Luma-photos/issues/8).
+
+## Library timeline navigation
+
+The Library owns one active Room-backed timeline pager. Years, Months and Days query calendar buckets in the current time zone. Both All Photos densities share their pager. A date-card tap opens the next level on the card’s media identity. Back unwinds the bounded period history.
+
+Two fingers capture a rendered key above the replaceable grid. Span changes drive a presentation-layer scale between level thresholds. A held gesture can reverse. Grid measurement and thumbnail target sizes change at stops. A change of grants or zone disposes this gesture owner. Room resolves a missing anchor to the nearest authorized timestamp. At a catalog boundary the grid clamps placement to the available rows.
+
+Physical 60/120 Hz frame times, CPU, memory and energy still require controlled release runs on generated media under issue #8.
+
+The saved presentation state includes the last committed All Photos density. Period Back history belongs to the current foreground ViewModel, grant scope and calendar zone. Configuration recreation may reuse that history while authorization is unchanged. A new ViewModel starts with an empty Back history and re-resolves its saved viewport against authorized rows. Denial, a failed access check or a different scope or zone discards the old browser history.

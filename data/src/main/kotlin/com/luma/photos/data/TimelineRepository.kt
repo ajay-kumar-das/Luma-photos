@@ -23,7 +23,9 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 
-class TimelineRepository(private val database: CatalogDatabase) {
+class TimelineRepository(
+    private val database: CatalogDatabase,
+) {
     private val dao = database.timeline()
 
     fun timeline(
@@ -83,8 +85,17 @@ internal class CatalogPagingSource(
                 database.withTransaction {
                     val key = params.key?.let { if (refresh) resolveAnchor(it) else it }
                     if (level == TimelineLevel.ALL_PHOTOS) {
-                        dao.rows(query.page(direction, key?.let(::TimelineBound), refresh, params.loadSize))
-                            .map { TimelineEntry(it.item()) }
+                        dao
+                            .rows(query.page(direction, key?.let(::TimelineBound), refresh, params.loadSize))
+                            .mapIndexed { index, row ->
+                                val resolution =
+                                    if (index == 0 && refresh && key != null) {
+                                        params.key?.let { TimelineAnchorResolution(it, key) }
+                                    } else {
+                                        null
+                                    }
+                                TimelineEntry(row.item(), anchorResolution = resolution)
+                            }
                     } else {
                         groups(key, direction, refresh, params.loadSize, params.key.takeIf { refresh })
                     }
@@ -100,10 +111,22 @@ internal class CatalogPagingSource(
     }
 
     private suspend fun resolveAnchor(anchor: TimelinePosition): TimelinePosition? =
-        dao.rows(query.exact(anchor)).firstOrNull()?.item()?.position ?: nearestTimelinePosition(
+        dao
+            .rows(query.exact(anchor))
+            .firstOrNull()
+            ?.item()
+            ?.position ?: nearestTimelinePosition(
             anchor.capturedMs,
-            dao.rows(query.edge(anchor.capturedMs, Direction.NEWER, false)).firstOrNull()?.item()?.position,
-            dao.rows(query.edge(anchor.capturedMs, Direction.OLDER, true)).firstOrNull()?.item()?.position,
+            dao
+                .rows(query.edge(anchor.capturedMs, Direction.NEWER, false))
+                .firstOrNull()
+                ?.item()
+                ?.position,
+            dao
+                .rows(query.edge(anchor.capturedMs, Direction.OLDER, true))
+                .firstOrNull()
+                ?.item()
+                ?.position,
         )
 
     private fun page(
@@ -118,8 +141,16 @@ internal class CatalogPagingSource(
         val hasOlder = direction == Direction.NEWER || full
         return LoadResult.Page(
             ordered,
-            ordered.firstOrNull()?.media?.position?.takeIf { hasNewer },
-            ordered.lastOrNull()?.media?.position?.takeIf { hasOlder },
+            ordered
+                .firstOrNull()
+                ?.media
+                ?.position
+                ?.takeIf { hasNewer },
+            ordered
+                .lastOrNull()
+                ?.media
+                ?.position
+                ?.takeIf { hasOlder },
         )
     }
 

@@ -30,9 +30,14 @@ sealed interface LibraryAccess {
 
     data object Denied : LibraryAccess
 
-    data class Available(val scope: AccessScope, val grants: CatalogAccess) : LibraryAccess
+    data class Available(
+        val scope: AccessScope,
+        val grants: CatalogAccess,
+    ) : LibraryAccess
 
-    data class Failed(val reason: Failure) : LibraryAccess
+    data class Failed(
+        val reason: Failure,
+    ) : LibraryAccess
 }
 
 interface LibrarySession {
@@ -99,7 +104,27 @@ class LibraryViewModel(
         savedState["offset"] = offset
     }
 
-    fun viewportFraction(): Float = offset
+    internal fun jumpTo(
+        position: TimelinePosition?,
+        fraction: Float,
+    ) {
+        anchor = position
+        savedState["anchor"] = position?.toBundle()
+        offset = fraction
+        savedState["offset"] = fraction
+    }
+
+    internal val viewportPosition: TimelinePosition? get() = anchor
+
+    val viewportFraction: Float get() = offset
+
+    internal var photoStop: Int
+        get() = savedState.get<Int>("photoStop")?.coerceIn(LAST_STOP - 1, LAST_STOP) ?: LAST_STOP
+        set(value) {
+            savedState["photoStop"] = value
+        }
+
+    internal var browser: TimelineNavigation? = null
 
     fun timeline(
         state: LibraryAccess.Available,
