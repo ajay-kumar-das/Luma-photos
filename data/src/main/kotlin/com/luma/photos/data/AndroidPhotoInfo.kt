@@ -16,10 +16,13 @@ import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.PhotoInfo
 import com.luma.photos.core.relativePhotoFolder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flow
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 
 private val columns =
     arrayOf(
@@ -31,12 +34,18 @@ private val columns =
         MediaColumns.DATE_TAKEN,
         MediaColumns.RELATIVE_PATH,
     )
+
+// Optional camera reads never occupy the serialized catalog dispatcher.
+private val cameraLane = Dispatchers.IO.limitedParallelism(1)
 private const val HEADER_BYTES = 256 * 1024
 
 internal fun AndroidMediaCatalog.readPhotoInfo(
     resolver: ContentResolver,
     ref: MediaRef,
     live: () -> Boolean,
+    openCamera: (Uri, CancellationSignal) -> ParcelFileDescriptor? = { uri, signal ->
+        resolver.openFileDescriptor(uri, "r", signal)
+    },
 ) = flow {
     if (ref.incarnation?.kind != MediaKind.IMAGE) {
         emit(Outcome.Error(Failure.UNSUPPORTED))
@@ -51,7 +60,13 @@ internal fun AndroidMediaCatalog.readPhotoInfo(
         }
     emit(indexed)
     if (indexed is Outcome.Ok && indexed.value.mime == "image/jpeg") {
-        emit(guardedInfo(ref, live) { signal -> indexed.value.copy(camera = cameraInfo(resolver, uri, signal)) })
+        val enriched =
+            cancellableQuery(cameraLane) { signal ->
+                checkedInfo(ref, live, signal) {
+                    indexed.value.copy(camera = cameraInfo(signal) { openCamera(uri, signal) })
+                }
+            }
+        emit(enriched)
     }
 }
 
@@ -59,29 +74,35 @@ private suspend fun <T> AndroidMediaCatalog.guardedInfo(
     ref: MediaRef,
     live: () -> Boolean,
     read: (CancellationSignal) -> T,
-): Outcome<T> =
-    cancellableQuery { signal ->
-        fun check(): Outcome<Unit> = if (live()) authorize(ref, signal) else Outcome.Error(Failure.STALE)
-        try {
-            val first = check()
-            if (first is Outcome.Error) return@cancellableQuery first
-            val value = read(signal)
-            val last = check()
-            if (last is Outcome.Error) {
-                last
-            } else if (live()) {
-                Outcome.Ok(value)
-            } else {
-                Outcome.Error(Failure.STALE)
-            }
-        } catch (_: SecurityException) {
-            Outcome.Error(Failure.DENIED)
-        } catch (_: FileNotFoundException) {
-            Outcome.Error(Failure.MISSING)
-        } catch (_: IllegalArgumentException) {
-            Outcome.Error(Failure.UNSUPPORTED)
+): Outcome<T> = cancellableQuery { signal -> checkedInfo(ref, live, signal) { read(signal) } }
+
+private fun <T> AndroidMediaCatalog.checkedInfo(
+    ref: MediaRef,
+    live: () -> Boolean,
+    signal: CancellationSignal,
+    read: () -> T,
+): Outcome<T> {
+    fun check(): Outcome<Unit> = if (live()) authorize(ref, signal) else Outcome.Error(Failure.STALE)
+    return try {
+        val first = check()
+        if (first is Outcome.Error) return first
+        val value = read()
+        val last = check()
+        if (last is Outcome.Error) {
+            last
+        } else if (live()) {
+            Outcome.Ok(value)
+        } else {
+            Outcome.Error(Failure.STALE)
         }
+    } catch (_: SecurityException) {
+        Outcome.Error(Failure.DENIED)
+    } catch (_: FileNotFoundException) {
+        Outcome.Error(Failure.MISSING)
+    } catch (_: IllegalArgumentException) {
+        Outcome.Error(Failure.UNSUPPORTED)
     }
+}
 
 private fun Cursor.photoInfo(): PhotoInfo {
     fun value(column: String) = getString(getColumnIndexOrThrow(column))?.takeIf { it.isNotBlank() }
@@ -98,16 +119,15 @@ private fun Cursor.photoInfo(): PhotoInfo {
 }
 
 private fun cameraInfo(
-    resolver: ContentResolver,
-    uri: Uri,
     signal: CancellationSignal,
+    open: () -> ParcelFileDescriptor?,
 ): CameraInfo? {
-    val descriptor = resolver.openFileDescriptor(uri, "r", signal) ?: return null
     return try {
+        val descriptor = open() ?: return null
         val header = ByteArray(HEADER_BYTES)
         val length =
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
-                readHeader(stream, header, signal)
+                stream.channel.use { channel -> readHeader(channel, header, signal) }
             }
         signal.throwIfCanceled()
         val exif = ExifInterface(ByteArrayInputStream(header, 0, length))
@@ -122,22 +142,28 @@ private fun cameraInfo(
             tag(ExifInterface.TAG_F_NUMBER),
             tag(ExifInterface.TAG_EXPOSURE_TIME),
         )
+    } catch (_: IllegalArgumentException) {
+        null
     } catch (_: IOException) {
         null
     }
 }
 
 private fun readHeader(
-    stream: java.io.InputStream,
+    channel: FileChannel,
     header: ByteArray,
     signal: CancellationSignal,
 ): Int {
-    var used = 0
-    while (used < header.size) {
-        signal.throwIfCanceled()
-        val count = stream.read(header, used, minOf(DEFAULT_BUFFER_SIZE, header.size - used))
-        if (count <= 0) break
-        used += count
+    // Asynchronous FileChannel.close releases an in-flight read even if the writer stays open.
+    signal.setOnCancelListener { channel.close() }
+    try {
+        val buffer = ByteBuffer.wrap(header)
+        while (buffer.hasRemaining()) {
+            signal.throwIfCanceled()
+            if (channel.read(buffer) < 0) break
+        }
+        return buffer.position()
+    } finally {
+        signal.setOnCancelListener(null)
     }
-    return used
 }

@@ -22,6 +22,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.ProviderSnapshot
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -157,8 +158,11 @@ class AndroidMediaCatalog(private val context: Context) {
             MediaKind.VIDEO -> MediaStore.Video.Media.getContentUri(volume)
         }
 
-    internal suspend fun <T> cancellableQuery(block: (CancellationSignal) -> T): T =
-        withContext(dispatcher) {
+    internal suspend fun <T> cancellableQuery(
+        lane: CoroutineDispatcher = dispatcher,
+        block: (CancellationSignal) -> T,
+    ): T =
+        withContext(lane) {
             suspendCancellableCoroutine { continuation ->
                 val signal = CancellationSignal()
                 continuation.invokeOnCancellation { signal.cancel() }

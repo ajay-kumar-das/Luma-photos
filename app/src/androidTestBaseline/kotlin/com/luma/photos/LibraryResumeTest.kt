@@ -187,8 +187,8 @@ class LibraryResumeTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.onNodeWithText("Photo information").assertDoesNotExist()
         photo.assertExists()
-        compose.onNodeWithText("Info").performClick()
         val distance = photo.fetchSemanticsNode().boundsInRoot.height * SWIPE_END
+        compose.onNodeWithText("Info").performClick()
         compose.onNodeWithText("Photo information").performTouchInput {
             down(center)
             moveTo(center + Offset(0f, distance))

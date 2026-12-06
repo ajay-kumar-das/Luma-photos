@@ -74,6 +74,7 @@ class MediaStoreAdapterTest {
                 val ref = item.summary.ref
                 assertEquals(Outcome.Ok(Unit), adapter.authorize(ref))
                 verifyCatalog(item.position)
+                checkPhotoInfoReads(adapter, resolver, ref)
                 val stale = ref.copy(revision = ref.revision.copy(bytes = row.bytes + 1))
                 assertEquals(Outcome.Error(Failure.STALE), adapter.authorize(stale))
                 val original = checkNotNull(ref.incarnation)
