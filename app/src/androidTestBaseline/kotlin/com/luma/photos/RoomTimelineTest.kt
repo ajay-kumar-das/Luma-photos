@@ -259,7 +259,17 @@ class RoomTimelineTest {
         compose.waitForIdle()
         assertEquals(count, session.pagers.get())
         compose.onNodeWithTag(key).assertIsDisplayed()
+        val previous = firstRow()
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, height) }
+        compose.waitUntil(LOAD_TIMEOUT_MS) { firstRow() > previous }
+        val afterScroll = firstRow()
         compose.runOnIdle { model.value = LibraryViewModel(session, saved) }
+        compose.waitUntil(LOAD_TIMEOUT_MS) {
+            session.requested
+                .get()
+                ?.id
+                ?.rowId == afterScroll.toLong()
+        }
         val restored = surface.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         assertEquals("Show three columns", restored.label)
         val result = "30000 rows: density switch at row=$row retainedIndex=$retainedIndex pagers=$count"

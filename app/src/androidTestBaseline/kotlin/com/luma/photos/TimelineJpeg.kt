@@ -84,7 +84,10 @@ internal class TimelineJpeg : AutoCloseable {
             val result = provider.load(request.copy(ref = ref), admission)
             when (result) {
                 is Outcome.Ok -> successes.incrementAndGet()
-                is Outcome.Error -> check(result.reason == Failure.RETRYABLE) { "Unexpected generated JPEG result: $result" }
+                is Outcome.Error ->
+                    check(result.reason == Failure.RETRYABLE) {
+                        "Unexpected generated JPEG result: $result"
+                    }
             }
             return result
         } finally {
