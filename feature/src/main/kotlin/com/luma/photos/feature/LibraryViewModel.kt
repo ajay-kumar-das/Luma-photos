@@ -118,6 +118,10 @@ class LibraryViewModel(
 
     val viewportFraction: Float get() = offset
 
+    internal var photoStop: Int
+        get() = savedState.get<Int>("photoStop")?.coerceIn(LAST_STOP - 1, LAST_STOP) ?: LAST_STOP
+        set(value) { savedState["photoStop"] = value }
+
     internal var browser: TimelineNavigation? = null
 
     fun timeline(

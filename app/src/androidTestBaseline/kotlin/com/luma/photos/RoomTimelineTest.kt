@@ -53,6 +53,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class RoomTimelineTest {
@@ -168,9 +169,22 @@ class RoomTimelineTest {
         val surface = compose.onNodeWithTag("timeline-surface")
         val origin = tile.center - surface.fetchSemanticsNode().boundsInRoot.topLeft
         val gap = Offset(tile.width / INITIAL_GAP_DIVISOR, 0f)
+        val initialReads = session.reads.get()
+        val initialPagers = session.pagers.get()
         surface.performTouchInput {
             down(0, origin - gap)
             down(1, origin + gap)
+            for (frame in 1..PREVIEW_FRAMES) {
+                val spread = gap * (1f + frame * PREVIEW_INCREMENT)
+                updatePointerTo(0, origin - spread)
+                updatePointerTo(1, origin + spread)
+                move()
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(initialReads, session.reads.get())
+        assertEquals(initialPagers, session.pagers.get())
+        surface.performTouchInput {
             updatePointerTo(0, origin - gap * FULL_SPREAD)
             updatePointerTo(1, origin + gap * FULL_SPREAD)
             move()
@@ -217,6 +231,8 @@ class RoomTimelineTest {
         compose.waitForIdle()
         assertEquals(count, session.pagers.get())
         compose.onNodeWithTag(key).assertIsDisplayed()
+        val result = "30000 rows: density switch at row=$row retainedIndex=$retainedIndex pagers=$count"
+        Log.i("LumaCatalogBenchmark", result)
     }
 
     private fun startAndPinch() {
@@ -267,9 +283,8 @@ class RoomTimelineTest {
     ) : LibrarySession {
         override val access = MutableStateFlow<LibraryAccess>(available(1, AccessKind.FULL))
         val release = CompletableDeferred<Unit>()
-        val pagers =
-            java.util.concurrent.atomic
-                .AtomicInteger()
+        val pagers = AtomicInteger()
+        val reads = AtomicInteger()
         val requested = AtomicReference<TimelinePosition?>()
 
         @Volatile
@@ -299,7 +314,10 @@ class RoomTimelineTest {
         override suspend fun load(
             request: ThumbnailRequest,
             admission: DecodeAdmission,
-        ) = Outcome.Error(Failure.MISSING)
+        ): Outcome<android.graphics.Bitmap> {
+            reads.incrementAndGet()
+            return Outcome.Error(Failure.MISSING)
+        }
     }
 
     private companion object {
@@ -308,6 +326,8 @@ class RoomTimelineTest {
         const val INITIAL_GAP_DIVISOR = 16f
         const val DEEP_ROW = 576
         const val FULL_SPREAD = 6f
+        const val PREVIEW_FRAMES = 8
+        const val PREVIEW_INCREMENT = 0.02f
 
         fun available(
             epoch: Long,

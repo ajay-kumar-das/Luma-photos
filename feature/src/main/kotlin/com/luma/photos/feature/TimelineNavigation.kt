@@ -17,6 +17,7 @@ private fun initialStop(level: TimelineLevel) = if (level == TimelineLevel.ALL_P
 internal data class TimelineTarget(
     val position: TimelinePosition,
     val y: Int,
+    val tileFraction: Float = 0f,
 ) {
     fun matches(entry: TimelineEntry): Boolean =
         entry.media.position == position ||
@@ -35,7 +36,7 @@ internal class TimelineNavigation(
     val access: LibraryAccess.Available,
     val zone: java.time.ZoneId,
 ) {
-    var stop by mutableIntStateOf(initialStop(model.level.value))
+    var stop by mutableIntStateOf(if (model.level.value == TimelineLevel.ALL_PHOTOS) model.photoStop else initialStop(model.level.value))
         private set
     var ticket by mutableIntStateOf(0)
         private set
@@ -83,6 +84,7 @@ internal class TimelineNavigation(
         if (next == stop) return
         target = focus
         if (focus != null) model.jumpTo(focus.position, 0f)
+        if (next >= TimelineLevel.ALL_PHOTOS.ordinal) model.photoStop = next
         stop = next
         ticket++
         model.setLevel(TimelineLevel.entries[next.coerceAtMost(TimelineLevel.ALL_PHOTOS.ordinal)])

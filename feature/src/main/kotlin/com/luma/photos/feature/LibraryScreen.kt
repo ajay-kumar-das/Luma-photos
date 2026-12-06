@@ -162,7 +162,7 @@ private fun timelineBrowser(
                 customActions = listOf(CustomAccessibilityAction(densityLabel, nav::density))
             }
         }
-    val resolve by rememberUpdatedState<(Offset) -> TimelineEntry?>(page::hit)
+    val resolve by rememberUpdatedState<(Offset) -> TimelineTarget?> { page.hit(it, model.viewportPosition) }
     val surface = Modifier.fillMaxSize().testTag("timeline-surface").then(densityAction)
     Box(
         surface.timelinePinch(nav, { resolve(it) }) { point, factor ->
