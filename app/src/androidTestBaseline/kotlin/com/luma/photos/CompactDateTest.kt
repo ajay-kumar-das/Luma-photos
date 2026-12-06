@@ -30,6 +30,7 @@ import java.time.ZoneId
 import kotlin.math.roundToInt
 
 private const val LOAD_TIMEOUT_MS = 30000L
+private const val TREE_DEPTH = 10
 private const val MIDPOINT = 0.5f
 private const val WIDTH = 320
 private const val HEIGHT = 480
@@ -102,7 +103,7 @@ private fun ComposeContentTestRule.checkDateActions() {
         try {
             waitUntil(LOAD_TIMEOUT_MS) { onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isNotEmpty() }
         } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
-            throw AssertionError(onAllNodes(isRoot()).printToString(), failure)
+            throw AssertionError(onAllNodes(isRoot()).printToString(maxDepth = TREE_DEPTH), failure)
         }
     }
     openDialog()

@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -333,13 +334,18 @@ private fun timelineControls(
     level: TimelineLevel,
     items: androidx.paging.compose.LazyPagingItems<TimelineEntry>,
 ) {
+    val dates = model.dates
+    var open by remember(nav, nav.ticket) { mutableStateOf(false) }
     FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
         levelPicker(level) { nav.pick(it) }
-        model.dates?.let { dates ->
-            dateScrubber(dates, nav, model.viewportPosition) { position ->
-                nav.seek(position)
-                items.refresh()
-            }
+        if (dates != null) {
+            TextButton(onClick = { open = true }) { Text(stringResource(R.string.library_jump_date)) }
+        }
+    }
+    if (open && dates != null) {
+        dateDialog(dates, nav, model.viewportPosition, { open = false }) { position ->
+            nav.seek(position)
+            items.refresh()
         }
     }
 }

@@ -30,19 +30,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun dateScrubber(
-    source: LibraryDateAccess,
-    nav: TimelineNavigation,
-    anchor: TimelinePosition?,
-    jump: (TimelinePosition) -> Unit,
-) {
-    var open by remember(nav, nav.ticket) { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text(stringResource(R.string.library_jump_date)) }
-    if (open) dateDialog(source, nav, anchor, { open = false }, jump)
-}
-
-@Composable
-private fun dateDialog(
+internal fun dateDialog(
     source: LibraryDateAccess,
     nav: TimelineNavigation,
     anchor: TimelinePosition?,
