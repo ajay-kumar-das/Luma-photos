@@ -199,7 +199,6 @@ private fun timelineGrid(
     modifier: Modifier,
 ) {
     val (grid, items, level) = page
-    val snapshot = items.itemSnapshotList
     rememberViewport(viewModel, page, nav)
     prefetchTimeline(viewModel, grid, items, page.scope)
 
@@ -222,9 +221,10 @@ private fun timelineGrid(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val snapshot = items.itemSnapshotList
                 // A layout may still ask for keys from its previous interval after Paging drops a page.
                 items(snapshot.size, key = { index -> snapshot[index]?.stableKey ?: index }) { index ->
-                    if (items.itemSnapshotList === snapshot) {
+                    if (items.itemSnapshotList.getOrNull(index)?.stableKey == snapshot[index]?.stableKey) {
                         items[index]?.let { entry ->
                             timelineTile(entry, page, viewModel) { nav.drill(entry, page.top()) }
                         }
@@ -266,7 +266,10 @@ private fun timelineTile(
         if (entry.range != null) {
             Modifier.clickable(onClick = drill)
         } else if (item.kind == MediaKind.IMAGE) {
-            Modifier.clickable { viewModel.selectPhoto(item.ref) }
+            Modifier.clickable {
+                page.top()?.let { (top, fraction) -> viewModel.rememberViewport(top, fraction) }
+                viewModel.selectPhoto(item.ref)
+            }
         } else {
             Modifier
         }
