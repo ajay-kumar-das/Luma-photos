@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.SavedStateHandle
 import com.luma.photos.feature.LibraryAccess
 import com.luma.photos.feature.LibraryViewModel
@@ -32,6 +33,14 @@ internal fun checkScrubDates(
     val slider = compose.onNodeWithContentDescription("Timeline date")
     compose.waitForDescription("Timeline date")
     val before = session.reads.get()
+    slider.performTouchInput {
+        down(center)
+        moveTo(
+            androidx.compose.ui.geometry
+                .Offset(1f, center.y),
+        )
+        cancel()
+    }
     for (step in 1..STEPS) {
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(1f - step.toFloat() / STEPS) }
     }

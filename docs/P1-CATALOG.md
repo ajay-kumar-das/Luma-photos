@@ -72,3 +72,13 @@ Two fingers capture a rendered key above the replaceable grid. Span changes driv
 Physical 60/120 Hz frame times, CPU, memory and energy still require controlled release runs on generated media under issue #8.
 
 The saved presentation state includes the last committed All Photos density. Period Back history belongs to the current foreground ViewModel, grant scope and calendar zone. Configuration recreation may reuse that history while authorization is unchanged. A new ViewModel starts with an empty Back history and re-resolves its saved viewport against authorized rows. Denial, a failed access check or a different scope or zone discards the old browser history.
+
+## Date scrubber
+
+Jump to date opens a calendar-day slider for the current grant and mounted volumes. Previous day and Next day support precise selection by keyboard or accessibility action. Dragging changes the local date label. Go to date opens an item on that day at the current timeline level. If the day is empty, the nearest authorized timestamp to local midnight wins, with the newer item winning an equal-distance tie. Cancel or Back discards the draft.
+
+Opening the dialog reads the two authorized range endpoints in one Room transaction. Committing performs one forward seek and, only for an empty day, one backward seek. Each statement takes at most one candidate per permitted volume and media kind using the full or selected-membership date index. The outer ordering only merges those candidates. Schema 4 adds both indexes, which incur storage and index maintenance on catalog writes.
+
+The foreground session checks the captured publication and live grants before returning metadata. The dialog owns its cancellable lookup and verifies that the pending date and navigation ticket still match. Only the committed media position enters saved state. The existing pager refreshes from that position and uses its usual identity and deletion fallback. Dismissing, changing selection or losing the presentation scope abandons the draft.
+
+Acceptance includes rendered deep navigation among 30,000 generated entries, zero new lookups and thumbnail requests during preview, one pager, sparse and restricted grants, deletion, local calendar boundaries, competing intents and scope changes. APK and emulator evidence accompany the PR. Physical frame time and energy measurements remain under issue #8.
