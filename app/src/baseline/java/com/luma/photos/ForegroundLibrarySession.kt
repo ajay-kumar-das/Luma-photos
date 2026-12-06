@@ -212,6 +212,13 @@ internal class ForegroundLibrarySession(
         }
     }
 
+    override val dates =
+        ForegroundDates(
+            dependencies.timeline,
+            { synchronized(stateLock) { presentation.publication } },
+            ::stillAuthorized,
+        )
+
     override fun timeline(
         access: LibraryAccess.Available,
         level: TimelineLevel,
@@ -229,15 +236,19 @@ internal class ForegroundLibrarySession(
     override suspend fun load(
         request: ThumbnailRequest,
         admission: DecodeAdmission,
-    ): Outcome<Bitmap> {
-        return previews?.load(request, admission) ?: Outcome.Error(Failure.STALE)
-    }
+    ): Outcome<Bitmap> = previews?.load(request, admission) ?: Outcome.Error(Failure.STALE)
 
     private fun stillAuthorized(
         scope: AccessScope,
         ref: MediaRef? = null,
     ): Boolean {
-        val grants = synchronized(stateLock) { presentation.publication?.access?.takeIf { it.scope == scope }?.grants }
+        val grants =
+            synchronized(stateLock) {
+                presentation.publication
+                    ?.access
+                    ?.takeIf { it.scope == scope }
+                    ?.grants
+            }
         val permitted = grants != null && (ref == null || grants.permitsPreview(ref))
         if (!permitted || dependencies.access.current() != grants) return false
         return synchronized(stateLock) { presentation.publication?.access?.scope == scope }

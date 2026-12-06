@@ -14,6 +14,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.PhotoInfo
+import com.luma.photos.core.ScrubDates
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 import java.time.ZoneId
 
 sealed interface LibraryAccess {
@@ -40,7 +42,22 @@ sealed interface LibraryAccess {
     ) : LibraryAccess
 }
 
+interface LibraryDateAccess {
+    suspend fun bounds(
+        access: LibraryAccess.Available,
+        zone: ZoneId,
+    ): Outcome<ScrubDates>
+
+    suspend fun resolve(
+        access: LibraryAccess.Available,
+        day: LocalDate,
+        zone: ZoneId,
+    ): Outcome<TimelinePosition>
+}
+
 interface LibrarySession {
+    val dates: LibraryDateAccess? get() = null
+
     suspend fun load(
         request: ThumbnailRequest,
         admission: DecodeAdmission,
@@ -72,6 +89,7 @@ class LibraryViewModel(
     private val session: LibrarySession,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
+    internal val dates = session.dates
     val access = session.access
     private val initialLevel = savedState.get<String>("level")?.let(TimelineLevel::valueOf) ?: TimelineLevel.ALL_PHOTOS
     private val mutableLevel = MutableStateFlow(initialLevel)

@@ -8,7 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,7 +112,7 @@ internal fun levelPicker(
 ) {
     Column {
         TimelineLevel.entries.chunked(2).forEach { levels ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 levels.forEach { candidate ->
                     FilterChip(selected = candidate == level, onClick = { select(candidate) }, label = {
                         Text(stringResource(candidate.label))
@@ -143,9 +144,9 @@ private fun timelineBrowser(
             model.browser?.takeIf { it.access == access && it.zone == zone }
                 ?: TimelineNavigation(model, access, zone).also { model.browser = it }
         }
-    levelPicker(level) { nav.pick(it) }
     BackHandler(enabled = nav.history.isNotEmpty(), onBack = nav::back)
     val items = key(level) { remember { model.timeline(access, level, zone) }.collectAsLazyPagingItems() }
+    timelineControls(model, nav, level, items)
     val grid = key(level) { rememberLazyGridState() }
     var focus by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableStateOf(1f) }
@@ -325,3 +326,26 @@ private fun libraryStatus(
 }
 
 private const val GROUP_CELL_DP = 140
+
+@Composable
+private fun timelineControls(
+    model: LibraryViewModel,
+    nav: TimelineNavigation,
+    level: TimelineLevel,
+    items: androidx.paging.compose.LazyPagingItems<TimelineEntry>,
+) {
+    val dates = model.dates
+    var open by remember(nav, nav.ticket) { mutableStateOf(false) }
+    FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+        levelPicker(level) { nav.pick(it) }
+        if (dates != null) {
+            TextButton(onClick = { open = true }) { Text(stringResource(R.string.library_jump_date)) }
+        }
+    }
+    if (open && dates != null) {
+        dateDialog(dates, nav, model.viewportPosition, { open = false }) { position ->
+            nav.seek(position)
+            items.refresh()
+        }
+    }
+}

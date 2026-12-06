@@ -53,4 +53,12 @@
     <string name="info_close">Close photo information</string>
     <string name="library_dense">Show five columns</string>
     <string name="library_wide">Show three columns</string>
+    <string name="library_jump_date">Jump to date</string>
+    <string name="library_go_date">Go to date</string>
+    <string name="library_cancel_date">Cancel</string>
+    <string name="library_previous_day">Previous day</string>
+    <string name="library_next_day">Next day</string>
+    <string name="library_scrub_date">Timeline date</string>
+    <string name="library_date_unavailable">No accessible date is available.</string>
+    <string name="library_sparse_date">An empty date opens the nearest available photo or video.</string>
 </resources>
