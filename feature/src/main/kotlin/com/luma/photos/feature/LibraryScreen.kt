@@ -143,9 +143,17 @@ private fun timelineBrowser(
             model.browser?.takeIf { it.access == access && it.zone == zone }
                 ?: TimelineNavigation(model, access, zone).also { model.browser = it }
         }
-    levelPicker(level) { nav.pick(it) }
     BackHandler(enabled = nav.history.isNotEmpty(), onBack = nav::back)
     val items = key(level) { remember { model.timeline(access, level, zone) }.collectAsLazyPagingItems() }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        levelPicker(level) { nav.pick(it) }
+        model.dates?.let { dates ->
+            dateScrubber(dates, nav, model.viewportPosition) { position ->
+                nav.seek(position)
+                items.refresh()
+            }
+        }
+    }
     val grid = key(level) { rememberLazyGridState() }
     var focus by remember { mutableStateOf(Offset.Zero) }
     var scale by remember { mutableStateOf(1f) }

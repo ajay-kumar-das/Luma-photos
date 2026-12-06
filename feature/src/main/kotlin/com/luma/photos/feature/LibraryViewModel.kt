@@ -40,7 +40,14 @@ sealed interface LibraryAccess {
     ) : LibraryAccess
 }
 
+interface LibraryDateAccess {
+    suspend fun bounds(access: LibraryAccess.Available, zone: ZoneId): Outcome<com.luma.photos.core.ScrubDates>
+    suspend fun resolve(access: LibraryAccess.Available, day: java.time.LocalDate, zone: ZoneId): Outcome<TimelinePosition>
+}
+
 interface LibrarySession {
+    val dates: LibraryDateAccess? get() = null
+
     suspend fun load(
         request: ThumbnailRequest,
         admission: DecodeAdmission,
@@ -72,6 +79,7 @@ class LibraryViewModel(
     private val session: LibrarySession,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
+    internal val dates = session.dates
     val access = session.access
     private val initialLevel = savedState.get<String>("level")?.let(TimelineLevel::valueOf) ?: TimelineLevel.ALL_PHOTOS
     private val mutableLevel = MutableStateFlow(initialLevel)

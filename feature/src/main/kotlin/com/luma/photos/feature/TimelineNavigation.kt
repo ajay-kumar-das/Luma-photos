@@ -49,6 +49,12 @@ internal class TimelineNavigation(
         private set
     val history = mutableStateListOf<TimelineReturn>()
 
+    fun seek(position: TimelinePosition) {
+        target = TimelineTarget(position, 0)
+        model.jumpTo(position, 0f)
+        ticket++
+    }
+
     fun releaseTarget() {
         target = null
     }

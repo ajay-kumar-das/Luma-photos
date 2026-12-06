@@ -212,6 +212,34 @@ internal class ForegroundLibrarySession(
         }
     }
 
+    override val dates = object : com.luma.photos.feature.LibraryDateAccess {
+        override suspend fun bounds(access: LibraryAccess.Available, zone: ZoneId) =
+            readDates(access) { view -> dependencies.timeline.dateBounds(view, zone) }
+
+        override suspend fun resolve(access: LibraryAccess.Available, day: java.time.LocalDate, zone: ZoneId) =
+            readDates(access) { view -> dependencies.timeline.dateAnchor(view, day, zone) }
+    }
+
+    private suspend fun <T : Any> readDates(
+        access: LibraryAccess.Available,
+        query: suspend (com.luma.photos.data.CatalogView) -> T?,
+    ): Outcome<T> = withContext(Dispatchers.IO) {
+        val publication = synchronized(stateLock) { presentation.publication?.takeIf { it.access == access } }
+        if (publication == null || !stillAuthorized(access.scope)) return@withContext Outcome.Error(Failure.STALE)
+        try {
+            val result = query(publication.view)
+            if (synchronized(stateLock) { presentation.publication !== publication } || !stillAuthorized(access.scope)) {
+                Outcome.Error(Failure.STALE)
+            } else {
+                result?.let { Outcome.Ok(it) } ?: Outcome.Error(Failure.MISSING)
+            }
+        } catch (_: android.database.SQLException) {
+            Outcome.Error(Failure.RETRYABLE)
+        } catch (_: SecurityException) {
+            Outcome.Error(Failure.DENIED)
+        }
+    }
+
     override fun timeline(
         access: LibraryAccess.Available,
         level: TimelineLevel,
