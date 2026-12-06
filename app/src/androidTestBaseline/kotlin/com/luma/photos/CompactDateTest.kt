@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -26,6 +27,7 @@ import org.junit.Test
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
+private const val LOAD_TIMEOUT_MS = 30000L
 private const val MIDPOINT = 0.5f
 private const val WIDTH = 320
 private const val HEIGHT = 480
@@ -88,7 +90,14 @@ private fun checkCompactDates(
 
 private fun ComposeContentTestRule.checkDateActions() {
     fun tap(label: String) = onNodeWithText(label).assertIsDisplayed().performTouchInput { click() }
-    tap("Jump to date")
+
+    fun openDialog() {
+        tap("Jump to date")
+        waitUntil(LOAD_TIMEOUT_MS) {
+            onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().size == 1
+        }
+    }
+    openDialog()
     val slider = onNodeWithContentDescription("Timeline date")
     slider.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.SetProgress) { it(MIDPOINT) }
 
@@ -102,10 +111,11 @@ private fun ComposeContentTestRule.checkDateActions() {
     assertEquals(initial, selected())
     tap("Cancel")
     slider.assertDoesNotExist()
-    tap("Jump to date")
+    openDialog()
     InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
     slider.assertDoesNotExist()
-    tap("Jump to date")
+    openDialog()
     tap("Go to date")
-    waitUntil { runCatching { slider.fetchSemanticsNode() }.isFailure }
+    waitUntil(LOAD_TIMEOUT_MS) { onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isEmpty() }
+    onNodeWithText("Jump to date").assertIsDisplayed()
 }
