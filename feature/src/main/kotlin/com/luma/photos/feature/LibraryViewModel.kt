@@ -14,6 +14,7 @@ import com.luma.photos.core.MediaKind
 import com.luma.photos.core.MediaRef
 import com.luma.photos.core.Outcome
 import com.luma.photos.core.PhotoInfo
+import com.luma.photos.core.ScrubDates
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 import java.time.ZoneId
 
 sealed interface LibraryAccess {
@@ -44,11 +46,11 @@ interface LibraryDateAccess {
     suspend fun bounds(
         access: LibraryAccess.Available,
         zone: ZoneId,
-    ): Outcome<com.luma.photos.core.ScrubDates>
+    ): Outcome<ScrubDates>
 
     suspend fun resolve(
         access: LibraryAccess.Available,
-        day: java.time.LocalDate,
+        day: LocalDate,
         zone: ZoneId,
     ): Outcome<TimelinePosition>
 }

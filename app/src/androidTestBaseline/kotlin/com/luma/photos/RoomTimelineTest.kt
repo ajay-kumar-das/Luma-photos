@@ -32,6 +32,7 @@ import com.luma.photos.core.CatalogAccess
 import com.luma.photos.core.DecodeAdmission
 import com.luma.photos.core.Failure
 import com.luma.photos.core.Outcome
+import com.luma.photos.core.ScrubDates
 import com.luma.photos.core.ThumbnailRequest
 import com.luma.photos.core.TimelineEntry
 import com.luma.photos.core.TimelineLevel
@@ -40,6 +41,7 @@ import com.luma.photos.data.CatalogDatabase
 import com.luma.photos.data.CatalogView
 import com.luma.photos.data.TimelineRepository
 import com.luma.photos.feature.LibraryAccess
+import com.luma.photos.feature.LibraryDateAccess
 import com.luma.photos.feature.LibrarySession
 import com.luma.photos.feature.LibraryViewModel
 import com.luma.photos.feature.libraryScreen
@@ -56,6 +58,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -394,17 +397,19 @@ class RoomTimelineTest {
 
         val boundsReads = AtomicInteger()
         val dateReads = AtomicInteger()
-        val dateGate = CompletableDeferred<Unit>()
+        var dateGate = CompletableDeferred<Unit>()
         var holdDate = false
 
         override val dates =
-            object : com.luma.photos.feature.LibraryDateAccess {
-                private fun view(access: LibraryAccess.Available): CatalogView = CatalogView(access.grants, setOf("external"), "selected")
+            object : LibraryDateAccess {
+                private val mounted = setOf("external")
+
+                private fun view(access: LibraryAccess.Available) = CatalogView(access.grants, mounted, "selected")
 
                 override suspend fun bounds(
                     access: LibraryAccess.Available,
                     zone: ZoneId,
-                ): Outcome<com.luma.photos.core.ScrubDates> {
+                ): Outcome<ScrubDates> {
                     boundsReads.incrementAndGet()
                     val span = repository.dateBounds(view(access), zone)
                     return span?.let { Outcome.Ok(it) } ?: Outcome.Error(Failure.MISSING)
@@ -412,7 +417,7 @@ class RoomTimelineTest {
 
                 override suspend fun resolve(
                     access: LibraryAccess.Available,
-                    day: java.time.LocalDate,
+                    day: LocalDate,
                     zone: ZoneId,
                 ): Outcome<TimelinePosition> {
                     dateReads.incrementAndGet()

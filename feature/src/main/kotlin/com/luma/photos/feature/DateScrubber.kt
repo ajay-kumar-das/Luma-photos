@@ -51,15 +51,17 @@ private fun dateDialog(
     var day by remember { mutableStateOf<LocalDate?>(null) }
     var pending by remember { mutableStateOf<LocalDate?>(null) }
     var failed by remember { mutableStateOf(false) }
+
+    fun dismiss() {
+        pending = null
+        close()
+    }
     val ticket = nav.ticket
     LaunchedEffect(source, ticket) {
         val result = source.bounds(nav.access, nav.zone)
-        if (nav.current(ticket)) {
-            bounds = result
-            if (result is Outcome.Ok) {
-                day = result.value.initialDay(anchor, nav.zone)
-            }
-        }
+        if (!nav.current(ticket)) return@LaunchedEffect
+        bounds = result
+        day = (result as? Outcome.Ok)?.value?.initialDay(anchor, nav.zone)
     }
     LaunchedEffect(pending) {
         val chosen = pending ?: return@LaunchedEffect
@@ -76,20 +78,18 @@ private fun dateDialog(
         }
     }
 
-    fun choose(value: LocalDate) {
-        pending = null
-        failed = false
-        day = value
-    }
     AlertDialog(
-        onDismissRequest = close,
+        onDismissRequest = ::dismiss,
         title = { Text(stringResource(R.string.library_jump_date)) },
         text = {
             val range = (bounds as? Outcome.Ok)?.value
             val selected = day
             if (range != null && selected != null) {
                 Column {
-                    dateControls(range, selected, ::choose)
+                    dateControls(range, selected) { value ->
+                        pending = null
+                        day = value
+                    }
                     if (failed) Text(stringResource(R.string.library_date_unavailable))
                 }
             } else {
@@ -102,7 +102,7 @@ private fun dateDialog(
                 Text(stringResource(R.string.library_go_date))
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.library_cancel_date)) } },
+        dismissButton = { TextButton(onClick = ::dismiss) { Text(stringResource(R.string.library_cancel_date)) } },
     )
 }
 
@@ -115,6 +115,7 @@ private fun dateControls(
     val label = remember(day) { day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)) }
     val description = stringResource(R.string.library_scrub_date)
     Text(label)
+    Text(stringResource(R.string.library_sparse_date))
     Slider(
         value = range.fraction(day),
         onValueChange = { select(range.day(it)) },
@@ -138,4 +139,7 @@ private fun dateControls(
 private fun ScrubDates.initialDay(
     anchor: TimelinePosition?,
     zone: java.time.ZoneId,
-): LocalDate = anchor?.let { Instant.ofEpochMilli(it.capturedMs).atZone(zone).toLocalDate() }?.coerceIn(first, last) ?: last
+): LocalDate {
+    val visible = anchor?.let { Instant.ofEpochMilli(it.capturedMs).atZone(zone).toLocalDate() }
+    return visible?.coerceIn(first, last) ?: last
+}

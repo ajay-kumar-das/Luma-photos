@@ -80,6 +80,7 @@ internal const val VIDEO_KIND = 1
 
 internal val MediaKind.code: Int get() = if (this == MediaKind.IMAGE) IMAGE_KIND else VIDEO_KIND
 
+private const val CHECKPOINT_VERSION = 3
 private const val CATALOG_VERSION = 4
 
 @Database(
@@ -104,7 +105,7 @@ abstract class CatalogDatabase : RoomDatabase() {
             }
 
         internal val migration2To3 =
-            object : Migration(2, 3) {
+            object : Migration(2, CHECKPOINT_VERSION) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     // Version 2 could keep a full checkpoint after writing a selected scan.
                     db.execSQL("DELETE FROM sync_checkpoint")
@@ -112,10 +113,12 @@ abstract class CatalogDatabase : RoomDatabase() {
             }
 
         internal val migration3To4 =
-            object : Migration(3, CATALOG_VERSION) {
+            object : Migration(CHECKPOINT_VERSION, CATALOG_VERSION) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("CREATE INDEX media_date_full ON media(volume,kind,hidden,capturedMs,rowId)")
-                    db.execSQL("CREATE INDEX media_date_selected ON media(volume,kind,hidden,selection,capturedMs,rowId)")
+                    db.execSQL(
+                        "CREATE INDEX media_date_selected ON media(volume,kind,hidden,selection,capturedMs,rowId)",
+                    )
                 }
             }
 

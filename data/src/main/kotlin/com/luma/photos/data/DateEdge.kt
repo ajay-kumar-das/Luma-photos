@@ -29,11 +29,13 @@ internal suspend fun TimelineDao.dateEdge(
                 where.append(if (direction == Direction.NEWER) " AND capturedMs >= ?" else " AND capturedMs < ?")
                 args.add(startMs)
             }
-            arms.add("SELECT * FROM (SELECT * FROM media INDEXED BY $index WHERE $where ORDER BY capturedMs $order, rowId $order LIMIT 1)")
+            val candidate = "SELECT * FROM media INDEXED BY $index WHERE $where"
+            arms.add("SELECT * FROM ($candidate ORDER BY capturedMs $order, rowId $order LIMIT 1)")
         }
     }
     if (arms.isEmpty()) return null
     val volumeOrder = if (direction == Direction.NEWER) "DESC" else "ASC"
-    val sql = arms.joinToString(" UNION ALL ") + " ORDER BY capturedMs $order, volume $volumeOrder, rowId $order LIMIT 1"
+    val sorting = " ORDER BY capturedMs $order, volume $volumeOrder, rowId $order LIMIT 1"
+    val sql = arms.joinToString(" UNION ALL ", postfix = sorting)
     return rows(SimpleSQLiteQuery(sql, args.toTypedArray())).firstOrNull()?.item()?.position
 }

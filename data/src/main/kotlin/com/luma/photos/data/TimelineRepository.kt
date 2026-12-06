@@ -6,6 +6,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.room.withTransaction
+import com.luma.photos.core.ScrubDates
 import com.luma.photos.core.TimelineAnchorResolution
 import com.luma.photos.core.TimelineBuckets
 import com.luma.photos.core.TimelineEntry
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 
@@ -56,20 +59,19 @@ class TimelineRepository(
     ) = database.withTransaction {
         val oldest = dao.dateEdge(view, Direction.NEWER) ?: return@withTransaction null
         val newest = dao.dateEdge(view, Direction.OLDER) ?: return@withTransaction null
-        com.luma.photos.core.ScrubDates
-            .from(oldest.capturedMs, newest.capturedMs, zone)
+        ScrubDates.from(oldest.capturedMs, newest.capturedMs, zone)
     }
 
     suspend fun dateAnchor(
         view: CatalogView,
-        day: java.time.LocalDate,
+        day: LocalDate,
         zone: ZoneId,
     ): TimelinePosition? =
         database.withTransaction {
             val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
             val next = dao.dateEdge(view, Direction.NEWER, start)
             if (next != null &&
-                java.time.Instant
+                Instant
                     .ofEpochMilli(next.capturedMs)
                     .atZone(zone)
                     .toLocalDate() == day

@@ -20,8 +20,8 @@ class ScrubDatesTest {
         assertEquals(start, range.day(-1f))
         assertEquals(start.plusDays(1), range.day(0.5f))
         assertEquals(start.plusDays(2), range.day(2f))
-        assertEquals(0.5f, range.fraction(start.plusDays(1)))
-        assertEquals(0f, ScrubDates(start, start).fraction(start))
+        assertEquals(0.5f, range.fraction(start.plusDays(1)), 0f)
+        assertEquals(0f, ScrubDates(start, start).fraction(start), 0f)
         assertThrows(IllegalArgumentException::class.java) { ScrubDates(start.plusDays(1), start) }
     }
 }

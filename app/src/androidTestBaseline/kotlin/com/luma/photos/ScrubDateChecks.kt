@@ -20,8 +20,12 @@ internal fun checkScrubDates(
     session: RoomTimelineTest.RoomSession,
     zone: ZoneId,
 ) {
-    val model = LibraryViewModel(session, SavedStateHandle())
-    compose.setContent { libraryScreen(model, {}, {}, zone) }
+    val saved = SavedStateHandle()
+    val model = androidx.compose.runtime.mutableStateOf(LibraryViewModel(session, saved))
+    val activeZone = androidx.compose.runtime.mutableStateOf(zone)
+    compose.setContent {
+        androidx.compose.runtime.key(model.value) { libraryScreen(model.value, {}, {}, activeZone.value) }
+    }
     compose.waitForDescription("Photo,")
     val initialPager = session.pagers.get()
     compose.onNodeWithText("Jump to date").performClick()
@@ -48,9 +52,15 @@ internal fun checkScrubDates(
     slider.performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
     compose.onNodeWithText("Go to date").performClick()
     compose.waitUntil(TIMEOUT) { session.dateReads.get() == 2 }
-    compose.onNodeWithText("Cancel").performClick()
-    compose.runOnIdle { session.access.value = LibraryAccess.Denied }
+    // Supersede the held newest-day lookup with an adjacent, independently committed day.
+    compose.onNodeWithText("Previous day").performClick()
+    session.holdDate = false
+    compose.onNodeWithText("Go to date").performClick()
+    compose.waitForDescription("Mar 14, 2024")
     session.dateGate.complete(Unit)
+    compose.runOnIdle { model.value = LibraryViewModel(session, saved) }
+    compose.waitForDescription("Mar 14, 2024")
+    compose.checkScopeChange(session) { activeZone.value = ZoneId.of("Pacific/Kiritimati") }
     compose.onNodeWithText("Allow access").assertIsDisplayed()
     compose.onNodeWithText("Jump to date").assertDoesNotExist()
 }
@@ -61,3 +71,26 @@ private const val STEPS = 8
 private fun ComposeContentTestRule.waitForDescription(label: String) {
     waitUntil(TIMEOUT) { onAllNodesWithContentDescription(label, substring = true).fetchSemanticsNodes().isNotEmpty() }
 }
+
+private fun ComposeContentTestRule.checkScopeChange(
+    session: RoomTimelineTest.RoomSession,
+    changeZone: () -> Unit,
+) {
+    session.dateGate = kotlinx.coroutines.CompletableDeferred()
+    session.holdDate = true
+    onNodeWithText("Jump to date").performClick()
+    waitForDescription("Timeline date")
+    onNodeWithText("Go to date").performClick()
+    waitUntil(TIMEOUT) { session.dateReads.get() == ZONE_REQUEST }
+    runOnIdle(changeZone)
+    onNodeWithText("Go to date").assertDoesNotExist()
+    onNodeWithText("Jump to date").performClick()
+    waitForDescription("Timeline date")
+    onNodeWithText("Go to date").performClick()
+    waitUntil(TIMEOUT) { session.dateReads.get() == REVOKED_REQUEST }
+    runOnIdle { session.access.value = LibraryAccess.Denied }
+    session.dateGate.complete(Unit)
+}
+
+private const val ZONE_REQUEST = 4
+private const val REVOKED_REQUEST = 5
