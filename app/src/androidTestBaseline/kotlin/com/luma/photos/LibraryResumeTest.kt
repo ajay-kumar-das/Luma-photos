@@ -62,11 +62,7 @@ class LibraryResumeTest {
             writeCameraModel(resolver, uri)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             seedNeighbors(resolver, collection, instant, neighbors)
-            val prefix = "${MediaStore.VOLUME_EXTERNAL_PRIMARY}:${android.content.ContentUris.parseId(uri)}:"
-            val tile =
-                SemanticsMatcher("generated target photo") {
-                    it.config.getOrNull(SemanticsProperties.TestTag).orEmpty().startsWith(prefix)
-                }
+            val tile = generatedPhoto(uri)
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(LOAD_TIMEOUT_MS) {
                 compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -92,6 +88,8 @@ class LibraryResumeTest {
                 (empty.isNotEmpty() || photos.isNotEmpty()) &&
                     compose.onAllNodes(tile).fetchSemanticsNodes().isEmpty()
             }
+            compose.jumpToOldestDate()
+            waitForRed(generatedPhoto(neighbors.first()))
         } finally {
             if (!removed) resolver.delete(uri, null, null)
             neighbors.forEach { resolver.delete(it, null, null) }
@@ -262,5 +260,12 @@ class LibraryResumeTest {
         const val LOAD_TIMEOUT_MS = 30_000L
         const val COLOR_HIGH = 0.8f
         const val COLOR_LOW = 0.2f
+    }
+}
+
+private fun generatedPhoto(uri: Uri): SemanticsMatcher {
+    val prefix = "${MediaStore.VOLUME_EXTERNAL_PRIMARY}:${android.content.ContentUris.parseId(uri)}:"
+    return SemanticsMatcher("generated JPEG") {
+        it.config.getOrNull(SemanticsProperties.TestTag).orEmpty().startsWith(prefix)
     }
 }

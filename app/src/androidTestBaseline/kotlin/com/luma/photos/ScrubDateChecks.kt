@@ -103,3 +103,10 @@ private fun ComposeContentTestRule.checkScopeChange(
 
 private const val ZONE_REQUEST = 4
 private const val REVOKED_REQUEST = 5
+
+internal fun ComposeContentTestRule.jumpToOldestDate() {
+    onNodeWithText("Jump to date").performClick()
+    waitForDescription("Timeline date")
+    onNodeWithContentDescription("Timeline date").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+    onNodeWithText("Go to date").performClick()
+}
