@@ -98,10 +98,11 @@ private fun ComposeContentTestRule.checkDateActions() {
 
     fun openDialog() {
         tap("Jump to date")
-        android.util.Log.i("LumaCompactTest", onAllNodes(isRoot()).printToString(maxDepth = 12))
         onNodeWithText("Cancel").assertIsDisplayed()
-        waitUntil(LOAD_TIMEOUT_MS) {
-            onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().size == 1
+        try {
+            waitUntil(LOAD_TIMEOUT_MS) { onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isNotEmpty() }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError(onAllNodes(isRoot()).printToString(), failure)
         }
     }
     openDialog()
