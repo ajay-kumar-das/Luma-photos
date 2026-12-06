@@ -1,8 +1,6 @@
 package com.luma.photos
 
 import android.os.ParcelFileDescriptor
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,7 +14,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
-import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.luma.photos.feature.LibraryViewModel
@@ -44,6 +41,7 @@ class CompactDateTest : RoomTimelineFixture() {
 
     companion object {
         private var previous: String? = null
+        private var previousFont: String? = null
 
         private fun shell(command: String): String =
             ParcelFileDescriptor
@@ -58,6 +56,8 @@ class CompactDateTest : RoomTimelineFixture() {
         fun compactWindow() {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val density = context.resources.displayMetrics.density
+            previousFont = shell("settings get system font_scale").trim()
+            shell("settings put system font_scale $FONT_SCALE")
             previous = shell("wm size").substringAfter("Override size:", "reset").trim()
             shell("wm size ${(WIDTH * density).roundToInt()}x${(HEIGHT * density).roundToInt()}")
         }
@@ -65,6 +65,10 @@ class CompactDateTest : RoomTimelineFixture() {
         @AfterClass
         @JvmStatic
         fun restoreWindow() {
+            previousFont?.let {
+                val command = if (it == "null") "delete system font_scale" else "put system font_scale $it"
+                shell("settings $command")
+            }
             previous?.let { shell("wm size $it") }
         }
     }
@@ -80,14 +84,12 @@ private fun checkCompactDates(
             InstrumentationRegistry
                 .getInstrumentation()
                 .targetContext.resources.configuration
-        config.screenWidthDp in WIDTH - 1..WIDTH + 1 && config.screenHeightDp <= HEIGHT
+        config.screenWidthDp in WIDTH - 1..WIDTH + 1 &&
+            config.screenHeightDp <= HEIGHT &&
+            config.fontScale == FONT_SCALE
     }
     val model = LibraryViewModel(session, SavedStateHandle())
-    compose.setContent {
-        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, FONT_SCALE)) {
-            libraryScreen(model, {}, {}, zone)
-        }
-    }
+    compose.setContent { libraryScreen(model, {}, {}, zone) }
     compose.waitUntil(LOAD_TIMEOUT_MS) {
         compose.onAllNodesWithContentDescription("Photo,", substring = true).fetchSemanticsNodes().isNotEmpty()
     }
@@ -101,7 +103,9 @@ private fun ComposeContentTestRule.checkDateActions() {
         tap("Jump to date")
         onNodeWithText("Cancel").assertIsDisplayed()
         try {
-            waitUntil(LOAD_TIMEOUT_MS) { onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(LOAD_TIMEOUT_MS) {
+                onAllNodesWithContentDescription("Timeline date").fetchSemanticsNodes().isNotEmpty()
+            }
         } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
             throw AssertionError(onAllNodes(isRoot()).printToString(maxDepth = TREE_DEPTH), failure)
         }
