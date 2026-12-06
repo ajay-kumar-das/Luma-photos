@@ -61,4 +61,6 @@
     <string name="library_scrub_date">Timeline date</string>
     <string name="library_date_unavailable">No accessible date is available.</string>
     <string name="library_sparse_date">An empty date opens the nearest available photo or video.</string>
+    <string name="preview_unavailable">Preview unavailable</string>
+    <string name="viewer_decode_failed">This image could not be decoded.</string>
 </resources>

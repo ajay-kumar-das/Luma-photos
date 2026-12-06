@@ -143,6 +143,32 @@ class LibraryScreenTest {
     }
 
     @Test
+    fun previewFailureKeepsInfoAndRetriesOnlyOnRequest() {
+        var viewerReads = 0
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val source =
+            object : LibrarySession by session {
+                override suspend fun load(
+                    request: ThumbnailRequest,
+                    admission: DecodeAdmission,
+                ): Outcome<android.graphics.Bitmap> {
+                    if (request.use == com.luma.photos.core.ImageUse.TILE) return Outcome.Error(Failure.UNSUPPORTED)
+                    return if (++viewerReads == 1) Outcome.Error(Failure.RETRYABLE) else Outcome.Ok(bitmap)
+                }
+            }
+        session.access.value = available(1, AccessKind.FULL)
+        val model = LibraryViewModel(source, SavedStateHandle())
+        compose.setContent { libraryScreen(model, {}, {}, zone) }
+        compose.onNodeWithText("Preview unavailable").performClick()
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Photo information").assertExists()
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithContentDescription("Full-screen photo").assertExists()
+        compose.runOnIdle { assertEquals(2, viewerReads) }
+    }
+
+    @Test
     fun viewerRevocationCancelsThePendingReadAndDropsTheImage() {
         val started = kotlinx.coroutines.CompletableDeferred<Unit>()
         val cancelled = kotlinx.coroutines.CompletableDeferred<Unit>()
